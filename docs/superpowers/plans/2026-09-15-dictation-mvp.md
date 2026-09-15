@@ -1324,7 +1324,24 @@ git commit -m "feat: add audio level metering and microphone recorder"
 - Create: `Sources/TextInjection/CGEventInjector.swift`
 - Test: `Tests/TextInjectionTests/InjectionGuardTests.swift`
 
-**Read first:** `docs/spikes/003-injection.md` for the chunk size and delay that actually worked.
+> **⚠️ `docs/spikes/003-injection.md` does not exist. Task 4 was descoped on 15 September 2026.**
+>
+> The injection spike was cut by Isaac's decision, and the reasoning holds: its failure modes are
+> loud and diagnosable live, unlike the hotkey spike whose subject (`fn`) failed silently and
+> invisibly. **The coverage is not lost.** Task 12's Step 9 manual acceptance already tests
+> injection in Chrome, Slack, Terminal and Xcode, and already tests that a focused password
+> field is refused. Those rows are now the first time this path is exercised.
+>
+> **Consequence for this task:** `chunkSize: 20` and `interChunkDelay: 1500` below are
+> **unvalidated guesses**, not measured values. They are plausible and may well be right. Treat
+> the first real run in Task 12 as the measurement, and expect to tune them there. If text
+> arrives garbled, truncated, or out of order in any app, these two constants are the first
+> place to look.
+>
+> Also unvalidated by cutting this task: whether accented characters and emoji survive Unicode
+> synthesis, and whether the `IsSecureEventInputEnabled()` guard actually prevents typing rather
+> than merely reporting a flag. The second of those is the one worth deliberately confirming in
+> Task 12 rather than assuming.
 
 **Interfaces:**
 - Consumes: `MurmurError` from Task 5.
