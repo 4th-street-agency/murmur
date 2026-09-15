@@ -1372,8 +1372,11 @@ public actor MicRecorder {
 
     public func start(onLevel: @escaping @Sendable (Float) -> Void) async throws {
         guard state == .idle else {
+            // Do not fail silently. A dictation key that sometimes does nothing is the
+            // worst failure this app can have, so a decline is reported through the same
+            // error path as any other capture failure and surfaces in the pill.
             declinedStarts += 1
-            return
+            throw MurmurError.captureFailed(reason: "still finishing the previous take")
         }
         state = .running
         captured.removeAll(keepingCapacity: true)
