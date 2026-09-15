@@ -61,11 +61,41 @@ Space DOWN  keycode=49 flags=256
 Space UP    keycode=49 flags=256
 ```
 
-From this sample: the baseline flag value with no modifiers held is `256`. Left Shift
-adds `131072` (`0x20000`, `maskShift`), giving `131330` while held, and flags return to
-`256` on release. Press and release are reliably distinguishable for every key that
-registers — this is the exact property hold-to-talk depends on, and it holds for
-ordinary keys and for left Shift as tested.
+From this sample: the baseline flag value with no modifiers held is `256`. `131072`
+(`0x20000`, `maskShift`) plus `256` is `131328` — but the observed value while Shift was
+held is `131330`, two higher. That extra `0x2` is not noise: it's
+**`NX_DEVICELSHIFTKEYMASK`**, Apple's device-dependent bit that identifies *left* Shift
+specifically, as opposed to right Shift. The correct decomposition of the observed
+`131330` is:
+
+```
+0x20000 (131072)  maskShift                 modifier class (either Shift key)
+0x00100 (256)     baseline, always set
+0x00002 (2)       NX_DEVICELSHIFTKEYMASK    identifies LEFT specifically
+```
+
+Flags return to `256` on release. Press and release are reliably distinguishable for
+every key that registers — this is the exact property hold-to-talk depends on, and it
+holds for ordinary keys and for left Shift as tested.
+
+**Discovery, not just an arithmetic fix:** macOS's device-dependent modifier bits mean
+**left and right modifiers are distinguishable from the flags value alone**, not only
+by keycode. This directly contradicts the plan document's assertion that left/right
+modifiers are told apart "by keycode, not by flags" — that claim is wrong, or at best
+incomplete, and this observed data disproves it. The full table of device-dependent
+bits (from `NSEvent`/`IOLLEvent.h`, not independently re-verified against this
+hardware beyond the left-Shift case above):
+
+```
+left  Control  0x00000001      right Control  0x00002000
+left  Shift    0x00000002      right Shift    0x00000004
+left  Command  0x00000008      right Command  0x00000010
+left  Option   0x00000020      right Option   0x00000040
+```
+
+Only the left-Shift row (`0x2`) is actually confirmed by observed data in this spike;
+the rest of the table is a documented Apple constant, carried here for Task 9's
+reference, not a measurement.
 
 **The swallow test was moot and was not meaningfully run.** It exists to test whether a
 candidate key can be consumed (return `nil` from the tap callback) before macOS acts on
@@ -82,9 +112,18 @@ the tap with a distinct DOWN/UP pair and a distinguishing keycode, the same mech
 Control would use. This is inference from a sibling key, not a direct measurement of
 Control itself.
 
+**A testable prediction, derived from the observed Shift data, not a measurement:**
+applying the same decomposition to left Control (`maskControl` `0x40000` + baseline
+`0x100` + `NX_DEVICELSHIFTKEYMASK`'s Control counterpart, left Control's
+device-dependent bit `0x00000001`) predicts flags of `0x40000 + 0x100 + 0x1` =
+**`0x40101` (262401)** at keycode 59 when left Control is held alone. This number has
+not been observed anywhere in this spike. Task 9 should verify it as its first act
+before relying on it.
+
 Isaac already uses left Control for dictation with another tool and is replacing that
-tool's binding with Murmur's, which is the practical reason it's the choice here
-independent of the probe result.
+tool's binding with Murmur's (per Isaac, in conversation — not something the probe
+observed), which is the practical reason it's the choice here independent of the
+probe result.
 
 **Swallowing is probably unnecessary for a modifier-key binding** — reasoning, not yet
 tested. A modifier held alone produces no character and most applications do nothing
@@ -149,8 +188,10 @@ chords, which is unacceptable.
 Any modifier-key binding therefore requires two things that `HotkeyStateMachine`
 (Task 9) currently has neither of:
 
-1. **A hold threshold before capture begins** — roughly 250ms, tunable. Control must be
-   held alone for this long before Murmur treats it as the start of a dictation take.
+1. **A hold threshold before capture begins** — roughly 250ms. This is a reasoned
+   starting value, not a measurement: no timing was captured anywhere in this spike,
+   and it should be tuned against real use once Task 9 exists. Control must be held
+   alone for this long before Murmur treats it as the start of a dictation take.
 2. **Abandonment of the take if any other key goes down before the threshold elapses**,
    letting the chord pass through to the OS/app untouched, as if Murmur weren't
    watching at all.
