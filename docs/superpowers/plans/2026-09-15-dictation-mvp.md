@@ -990,6 +990,15 @@ import MurmurCore
         )
     }
 }
+
+// Pins the order of the two guards inside `transcribe`. Without this, the empty check
+// and the failure injection could be swapped and every other test would still pass.
+@Test func emptyAudioIsReportedEvenWhenAFailureIsInjected() async throws {
+    let subject = FakeTranscriber(failure: .transcriptionFailed(reason: "models missing"))
+    await #expect(throws: MurmurError.transcriptionFailed(reason: "no audio captured")) {
+        _ = try await subject.transcribe(AudioSamples(values: [], sampleRate: 16_000))
+    }
+}
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
@@ -1056,7 +1065,7 @@ public struct FakeTranscriber: Transcriber {
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `swift test --filter SpeechCoreTests`
-Expected: PASS, 3 tests.
+Expected: PASS, 4 tests.
 
 - [ ] **Step 5: Write the real transcriber**
 
@@ -1083,7 +1092,19 @@ public enum ParakeetVersion: Sendable {
 
 public actor ParakeetTranscriber: Transcriber {
     private let version: ParakeetVersion
-    private var manager: AsrManager?
+
+    /// The in-flight or completed model load, memoised.
+    ///
+    /// Storing the `Task` rather than the `AsrManager` is what makes this safe.
+    /// Swift actors are reentrant: they suspend at every `await` and let other calls
+    /// in. A `var manager: AsrManager?` checked for nil before an `await` is therefore
+    /// racy — concurrent callers all see nil and all start a load. Measured: eight
+    /// concurrent calls produced eight loads of a 451 MB model. `prewarm()` at launch
+    /// racing an early dictation take hits this exactly.
+    ///
+    /// Assigning `loadTask` happens with no `await` between the nil check and the
+    /// store, so a second caller always finds the first caller's task and awaits it.
+    private var loadTask: Task<AsrManager, Error>?
 
     public init(version: ParakeetVersion = .englishOnly) {
         self.version = version
@@ -1095,17 +1116,37 @@ public actor ParakeetTranscriber: Transcriber {
     }
 
     private func loadedManager() async throws -> AsrManager {
-        if let manager { return manager }
+        if let loadTask {
+            do {
+                return try await loadTask.value
+            } catch {
+                // A failed load must not be cached forever: a transient failure during
+                // the first download would otherwise make dictation permanently dead.
+                self.loadTask = nil
+                throw error
+            }
+        }
+
+        let version = self.version
+        let task = Task<AsrManager, Error> {
+            do {
+                let models = try await AsrModels.downloadAndLoad(version: version.fluid)
+                let created = AsrManager(config: .default)
+                try await created.loadModels(models)
+                return created
+            } catch {
+                throw MurmurError.transcriptionFailed(
+                    reason: "could not load speech models: \(error.localizedDescription)"
+                )
+            }
+        }
+        loadTask = task
+
         do {
-            let models = try await AsrModels.downloadAndLoad(version: version.fluid)
-            let created = AsrManager(config: .default)
-            try await created.loadModels(models)
-            manager = created
-            return created
+            return try await task.value
         } catch {
-            throw MurmurError.transcriptionFailed(
-                reason: "could not load speech models: \(error.localizedDescription)"
-            )
+            self.loadTask = nil
+            throw error
         }
     }
 
@@ -1163,7 +1204,7 @@ func parakeetTranscribesTheFixtureRecognisably() async throws {
 - [ ] **Step 7: Run it**
 
 Run: `swift test --filter SpeechCoreTests`
-Expected: PASS, 4 tests. The integration test is slow on first run.
+Expected: PASS, 5 tests. The integration test is slow on first run.
 
 Verify the skip switch works:
 Run: `MURMUR_SKIP_MODEL_TESTS=1 swift test --filter SpeechCoreTests`
@@ -1192,6 +1233,7 @@ git commit -m "feat: add Transcriber protocol with Parakeet and fake implementat
 - [ ] **Step 1: Write the failing test**
 
 ```swift
+import Foundation   // sin() and log10() live here; without this the file will not compile
 import Testing
 @testable import AudioCapture
 
