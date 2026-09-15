@@ -1633,6 +1633,7 @@ the values recorded in `docs/spikes/003-injection.md`.
 
 ```swift
 import ApplicationServices
+import Carbon.HIToolbox   // IsSecureEventInputEnabled lives here, not in ApplicationServices
 import Cocoa
 import Foundation
 import MurmurCore
