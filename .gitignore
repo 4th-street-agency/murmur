@@ -6,3 +6,4 @@ xcuserdata/
 .swiftpm/
 .superpowers/
 Murmur.xcodeproj/
+App/Info.plist

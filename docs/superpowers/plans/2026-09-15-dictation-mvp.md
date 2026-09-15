@@ -209,14 +209,20 @@ let package = Package(
 )
 ```
 
-Create empty placeholder source files so every target compiles:
+Create placeholder source files so every target compiles. **Every declared target needs a file,
+test targets included.** A target with an empty directory produces a build warning on every
+build until its real sources arrive, and the Global Constraints require pristine output.
 
 ```bash
 for t in MurmurCore SpeechCore AudioCapture TextInjection HotkeyEngine Vault MurmurUI Dictation; do
   mkdir -p "Sources/$t" "Tests/${t}Tests"
-  [ -f "Sources/$t/Placeholder.swift" ] || echo "// placeholder" > "Sources/$t/Placeholder.swift"
+  [ -f "Sources/$t/Placeholder.swift" ]       || echo "// placeholder" > "Sources/$t/Placeholder.swift"
+  [ -f "Tests/${t}Tests/Placeholder.swift" ]  || echo "// placeholder" > "Tests/${t}Tests/Placeholder.swift"
 done
 ```
+
+Each later task deletes the placeholders for the targets it fills in, the same way Step 4
+deletes `Sources/MurmurCore/Placeholder.swift`.
 
 - [ ] **Step 3: Run the test to verify it fails**
 
@@ -255,7 +261,12 @@ Expected: PASS.
 
 - [ ] **Step 6: Create the app shell**
 
-`App/Info.plist`:
+**`App/Info.plist` is generated, not written.** XcodeGen regenerates the file at `info.path`
+from `project.yml`'s `info.properties` on every `xcodegen generate`. A hand-written plist at
+that path is silently overwritten, which in an earlier run of this plan wiped `LSUIElement`,
+the microphone usage string, and both version keys. So `project.yml` is the single source of
+truth, the generated plist is git-ignored, and the content below is shown only so you can see
+what `info.properties` produces.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -303,6 +314,11 @@ targets:
     sources: [App]
     info:
       path: App/Info.plist
+      properties:
+        CFBundleShortVersionString: "0.1.0"
+        LSMinimumSystemVersion: "26.0"
+        LSUIElement: true
+        NSMicrophoneUsageDescription: "Murmur listens when you hold the dictation key, and turns what you say into text on this Mac."
     entitlements:
       path: App/Murmur.entitlements
     dependencies:
@@ -374,13 +390,20 @@ launched from `~/Library/Developer/Xcode/DerivedData/.../Murmur.app`.
 
 - [ ] **Step 9: Commit**
 
+Both entries below are XcodeGen output, not source.
+
 ```bash
 cat >> .gitignore <<'EOF'
 Murmur.xcodeproj/
+App/Info.plist
 EOF
-git add Package.swift project.yml App Sources Tests .gitignore
+git add Package.swift project.yml App/MurmurApp.swift App/Murmur.entitlements \
+        Sources Tests Package.resolved .gitignore
 git commit -m "feat: scaffold MurmurKit package and menu bar app shell"
 ```
+
+`Package.resolved` is committed deliberately: it pins FluidAudio to the exact version the plan
+was verified against.
 
 ---
 
