@@ -1792,6 +1792,7 @@ schedules anything. On key-down it returns `.armThreshold`, which tells the shel
 `Tests/HotkeyEngineTests/HotkeyKeyTests.swift`:
 
 ```swift
+import Foundation   // JSONEncoder/JSONDecoder live here; without this the file will not compile
 import Testing
 @testable import HotkeyEngine
 
