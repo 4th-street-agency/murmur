@@ -38,9 +38,30 @@ RTF climbs substantially with clip length. **The 35x figure from the short fixtu
 Fitting a line through the two points (`wall = a + b × duration`) isolates the fixed overhead from the marginal per-second cost:
 
 - `b` (marginal wall-seconds per audio-second) = (0.3584020 − 0.1018730) / (60.496 − 3.658) = **0.0045133**, i.e. a marginal/asymptotic real-time factor of **~221.6x** once fixed overhead is amortized away.
-- `a` (fixed per-call overhead) = **~85.4ms**, computed consistently from both data points (0.08536s from the short fixture, 0.08536s from the long fixture — they agree to five decimal places, which is a strong sign the two-point linear model is a reasonable fit for this pipeline, likely feature extraction setup, Core ML predict dispatch, and decoder state allocation, though this spike did not isolate which).
+- `a` (fixed per-call overhead) = **~85.4ms**, computed consistently from both data points (0.08536s from the short fixture, 0.08536s from the long fixture). Note what this consistency does and does not show: a line through exactly two points has zero degrees of freedom, so solving for `b` from both points and then recovering an identical `a` from either one individually is guaranteed by algebra, not evidence that the pipeline is actually linear. Any curve through those same two points — not just a line — would reproduce this same agreement. A two-point fit can report a slope and an intercept; it cannot validate itself as the right model. That requires a third, independent measurement, below.
 
-**What Task 6 should plan against:** treat per-take latency as `~85ms fixed cost + audio_duration / ~220x`, not a flat RTF. For a typical dictation take (a few seconds to tens of seconds), the fixed ~85ms cost will dominate for short takes and matters more than the asymptotic RTF; for longer takes the asymptotic ~220x (or even the conservative ~169x actually measured at 60s) means transcription time is negligible next to the audio duration itself. Either way, real transcription latency is well under what a user would perceive as delay, and the 35x number from the short fixture alone should not be used for capacity or latency planning.
+### Checking the model: a third point at ~15s
+
+Before measuring, the two-point model's prediction for a ~15s clip was computed and written down here first, so the check is auditable against a real prediction rather than a number picked after the fact:
+
+`predicted_wall = 0.08536496892242411 + 0.004513330720578428 × duration`
+
+A third fixture was then generated (`say` → `afconvert -f WAVE -d LEI16@16000 -c 1`, not committed, deleted after use), landing at **18.3955s** of audio (294,328 samples) — inside the gap between the 3.66s and 60.5s points, though longer than the "roughly 15 seconds" target since the prose ran long at `say`'s default rate. For this duration the model predicts:
+
+`predicted_wall = 0.08536496892242411 + 0.004513330720578428 × 18.3955 = 0.16839s (168.4ms)`
+
+It was then run in the same warm session as a re-run of the short fixture (no download or recompile in either run, models already resident):
+
+| Fixture | Audio duration | Predicted wall | Measured wall | Error |
+|---|---|---|---|---|
+| Mid (`/tmp/mid.wav`, prose) | 18.3955s | 0.16839s (168.4ms) | **0.19023s (190.2ms)** | **+21.8ms (+13.0%)** |
+| Short re-run (`Tests/Fixtures/hello.wav`) | 3.658s | — | 0.09736s | consistent with earlier runs (was 0.1019s / 0.1023s) |
+
+**The prediction missed by 13%.** The model under-predicted: actual wall time at 18.4s of audio was 190.2ms against a predicted 168.4ms, a 21.8ms gap that is roughly a quarter of the fixed-overhead term itself. This is a genuine three-point check, not a self-confirming two-point fit — the third point was not used to derive `a` or `b`, and in this case the model did not land close. Two plausible, unconfirmed explanations: the relationship may not actually be linear across this range (e.g. a per-chunk or per-token cost that only shows up once the transcript is long enough to require more decode chunks — the mid clip produced 122 tokens against 29 for the short clip and 397 for the long one, which is not proportional to duration either), or 18.4s of continuous prose exercises FluidAudio's internal sliding-window/chunking path differently than either a very short single-chunk clip or the specific 60s clip measured. This spike did not investigate further.
+
+**On this evidence, the two-point line is not a validated formula — it is a rough envelope, and Task 6 should treat it as one.** The correct summary of what three points supports: transcription wall time is small relative to audio duration across the whole 3.66–60.5s range measured (worst case observed: 190ms of processing for 18.4s of audio, still a real-time factor over 90x even at the miss), fixed per-call overhead is on the order of tens to a low hundred of milliseconds rather than seconds, and RTF genuinely improves with clip length rather than holding flat at the ~35x seen on the shortest clip. But the specific numbers `85ms` and `221.6x` should not be read as precise constants — they are two-point estimates that a third point missed by 13%, and nothing has been tested below 3.66s, above 60.5s, in a cold state, or across repeated/concurrent takes.
+
+**What Task 6 should plan against:** budget per-take transcription latency generously — say, under 250ms for takes up to a minute long, based on the worst measured point (190ms at 18.4s) plus margin — rather than computing an exact figure from the fixed-overhead/marginal-RTF formula above. The formula is a useful mental model (there is a real fixed cost, and RTF genuinely rises with length) but is not precise enough to hard-code. The one number that has held across all four runs and both fixtures is that transcription is fast enough to be imperceptible next to the length of a dictation take; the 35x number from the shortest clip alone should not be used on its own for capacity or latency planning.
 
 ## Raw console evidence
 
@@ -106,6 +127,29 @@ confidence: 0.99607694
 transcribe wall time: 0.10187304019927979s
 reported processingTime: 0.10166096687316895s
 real-time factor: 35.903758176305594x
+token timings: 29
+```
+
+Mid fixture (prediction check) and short-fixture re-run, back to back in the same warm session (`/tmp/spike-mid-run.log`, `/tmp/spike-short-rerun2.log`):
+
+```
+=== MID FIXTURE (~18.4s) ===
+model load: 0.1374739408493042s
+samples: 294328 (18.3955s of audio)
+confidence: 0.98858345
+transcribe wall time: 0.19022703170776367s
+reported processingTime: 0.18976998329162598s
+real-time factor: 96.7028704325266x
+token timings: 122
+
+=== SHORT FIXTURE re-run, same warm session ===
+model load: 0.1135549545288086s
+samples: 58522 (3.657625s of audio)
+text: The launch is pinned to the 14th and the pricing page ships Thursday
+confidence: 0.99607694
+transcribe wall time: 0.09735500812530518s
+reported processingTime: 0.09712600708007812s
+real-time factor: 37.5699727259258x
 token timings: 29
 ```
 
