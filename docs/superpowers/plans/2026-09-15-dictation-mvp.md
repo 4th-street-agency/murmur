@@ -1316,6 +1316,11 @@ Expected: PASS, 5 tests.
 because Parakeet requires exactly that and hand-rolled conversion is the documented cause of
 empty transcripts.
 
+**Buffers travel through an `AsyncStream`, and `stop()` drains it before reading.** An earlier
+version of this task spawned one unstructured `Task` per tap callback. That is neither ordered
+nor drainable, and it was measured losing 48 of 300 chunks and delivering the rest out of
+sequence. Downstream that reads as a bad speech model rather than a queue bug.
+
 ```swift
 import AVFoundation
 import FluidAudio
@@ -1323,16 +1328,34 @@ import Foundation
 import MurmurCore
 
 public actor MicRecorder {
+    /// The rate Parakeet requires. The converter below is built from this same
+    /// constant so the two cannot drift apart.
+    private static let targetSampleRate = 16_000
+
+    /// One item from the audio tap. `conversionFailed` is carried through the stream
+    /// rather than dropped silently, so the count survives to the caller.
+    private enum Chunk: Sendable {
+        case samples([Float])
+        case conversionFailed
+    }
+
     private let engine = AVAudioEngine()
-    private let converter = AudioConverter()
+    private let converter = AudioConverter(sampleRate: Double(MicRecorder.targetSampleRate))
     private var captured: [Float] = []
     private var isRunning = false
+    private var continuation: AsyncStream<Chunk>.Continuation?
+    private var drainTask: Task<Void, Never>?
+    private var droppedBuffers = 0
 
     public init() {}
+
+    /// Buffers that failed conversion during the last take. Non-zero means audio was lost.
+    public var droppedBufferCount: Int { droppedBuffers }
 
     public func start(onLevel: @escaping @Sendable (Float) -> Void) async throws {
         guard !isRunning else { return }
         captured.removeAll(keepingCapacity: true)
+        droppedBuffers = 0
 
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -1340,11 +1363,25 @@ public actor MicRecorder {
             throw MurmurError.captureFailed(reason: "no input device available")
         }
 
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            guard let self else { return }
-            let resampled = (try? self.converter.resampleBuffer(buffer)) ?? []
+        // The AsyncStream is the ordering guarantee: `yield` is FIFO and one consumer
+        // appends serially. The previous design spawned an unstructured Task per buffer,
+        // which is neither ordered nor drainable. Measured over 300 chunks it kept 252,
+        // out of order, which reads downstream as a bad speech model rather than a queue bug.
+        let (stream, continuation) = AsyncStream<Chunk>.makeStream()
+        self.continuation = continuation
+
+        let converter = self.converter
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            guard let resampled = try? converter.resampleBuffer(buffer) else {
+                continuation.yield(.conversionFailed)
+                return
+            }
             onLevel(AudioLevelMeter.level(of: resampled))
-            Task { await self.append(resampled) }
+            continuation.yield(.samples(resampled))
+        }
+
+        drainTask = Task { [weak self] in
+            for await chunk in stream { await self?.accept(chunk) }
         }
 
         do {
@@ -1353,20 +1390,38 @@ public actor MicRecorder {
             isRunning = true
         } catch {
             input.removeTap(onBus: 0)
+            continuation.finish()
+            await drainTask?.value
+            drainTask = nil
+            self.continuation = nil
             throw MurmurError.captureFailed(reason: error.localizedDescription)
         }
     }
 
-    private func append(_ samples: [Float]) {
-        captured.append(contentsOf: samples)
+    private func accept(_ chunk: Chunk) {
+        switch chunk {
+        case .samples(let s):    captured.append(contentsOf: s)
+        case .conversionFailed:  droppedBuffers += 1
+        }
     }
 
-    public func stop() -> AudioSamples {
-        guard isRunning else { return AudioSamples(values: [], sampleRate: 16_000) }
+    public func stop() async -> AudioSamples {
+        guard isRunning else {
+            return AudioSamples(values: [], sampleRate: Self.targetSampleRate)
+        }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         isRunning = false
-        return AudioSamples(values: captured, sampleRate: 16_000)
+
+        // Close the stream and wait for every yielded buffer to be appended before
+        // reading `captured`. Without this the final buffers land after the read: the
+        // end of an utterance is lost, or leaks into the front of the next take.
+        continuation?.finish()
+        await drainTask?.value
+        drainTask = nil
+        continuation = nil
+
+        return AudioSamples(values: captured, sampleRate: Self.targetSampleRate)
     }
 }
 ```
