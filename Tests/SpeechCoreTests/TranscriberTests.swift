@@ -27,3 +27,12 @@ import MurmurCore
         )
     }
 }
+
+// Pins the order of the two guards inside `transcribe`. Without this, the empty check
+// and the failure injection could be swapped and every other test would still pass.
+@Test func emptyAudioIsReportedEvenWhenAFailureIsInjected() async throws {
+    let subject = FakeTranscriber(failure: .transcriptionFailed(reason: "models missing"))
+    await #expect(throws: MurmurError.transcriptionFailed(reason: "no audio captured")) {
+        _ = try await subject.transcribe(AudioSamples(values: [], sampleRate: 16_000))
+    }
+}

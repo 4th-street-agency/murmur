@@ -16,7 +16,19 @@ public enum ParakeetVersion: Sendable {
 
 public actor ParakeetTranscriber: Transcriber {
     private let version: ParakeetVersion
-    private var manager: AsrManager?
+
+    /// The in-flight or completed model load, memoised.
+    ///
+    /// Storing the `Task` rather than the `AsrManager` is what makes this safe.
+    /// Swift actors are reentrant: they suspend at every `await` and let other calls
+    /// in. A `var manager: AsrManager?` checked for nil before an `await` is therefore
+    /// racy — concurrent callers all see nil and all start a load. Measured: eight
+    /// concurrent calls produced eight loads of a 451 MB model. `prewarm()` at launch
+    /// racing an early dictation take hits this exactly.
+    ///
+    /// Assigning `loadTask` happens with no `await` between the nil check and the
+    /// store, so a second caller always finds the first caller's task and awaits it.
+    private var loadTask: Task<AsrManager, Error>?
 
     public init(version: ParakeetVersion = .englishOnly) {
         self.version = version
@@ -28,17 +40,37 @@ public actor ParakeetTranscriber: Transcriber {
     }
 
     private func loadedManager() async throws -> AsrManager {
-        if let manager { return manager }
+        if let loadTask {
+            do {
+                return try await loadTask.value
+            } catch {
+                // A failed load must not be cached forever: a transient failure during
+                // the first download would otherwise make dictation permanently dead.
+                self.loadTask = nil
+                throw error
+            }
+        }
+
+        let version = self.version
+        let task = Task<AsrManager, Error> {
+            do {
+                let models = try await AsrModels.downloadAndLoad(version: version.fluid)
+                let created = AsrManager(config: .default)
+                try await created.loadModels(models)
+                return created
+            } catch {
+                throw MurmurError.transcriptionFailed(
+                    reason: "could not load speech models: \(error.localizedDescription)"
+                )
+            }
+        }
+        loadTask = task
+
         do {
-            let models = try await AsrModels.downloadAndLoad(version: version.fluid)
-            let created = AsrManager(config: .default)
-            try await created.loadModels(models)
-            manager = created
-            return created
+            return try await task.value
         } catch {
-            throw MurmurError.transcriptionFailed(
-                reason: "could not load speech models: \(error.localizedDescription)"
-            )
+            self.loadTask = nil
+            throw error
         }
     }
 
