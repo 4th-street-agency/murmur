@@ -1546,13 +1546,62 @@ git commit -m "feat: add text injection with secure-input and blocklist guards"
 - Create: `Sources/HotkeyEngine/EventTapHotkeySource.swift`
 - Test: `Tests/HotkeyEngineTests/HotkeyStateMachineTests.swift`
 
-**Read first:** `docs/spikes/002-hotkey.md` for which key becomes the default.
+**Read first:** `docs/spikes/002-hotkey.md`.
+
+---
+
+> ## ⚠️ THIS TASK MUST BE REWRITTEN BEFORE IT IS DISPATCHED
+>
+> Spike 002 ran on 15 September 2026 and invalidated this task's central design.
+> The steps below are preserved for their still-correct parts, but **do not implement
+> them as written**. Three things changed.
+>
+> **1. The default key was wrong, and so was the fallback list.**
+> `fn` produces **zero** `CGEventTap` events on this hardware. Not intermittent: none at all,
+> across a full session in which every other key logged correctly. `F13` does not exist on a
+> MacBook Air. Right Command, right Option and F5 were never confirmed. Three of the five cases
+> in the `HotkeyKey` enum below are unusable or unverified.
+> **The default is now left Control (keycode 59, `maskControl` `0x40000`).**
+>
+> **2. `HotkeyKey` becomes a captured value, not a closed enum.**
+> Onboarding will let the user press any key to bind it, so the type must represent an arbitrary
+> captured key: keycode, flag mask, and key class (plain key / left-or-right modifier / special).
+> The five named cases survive only as presets. A fixed enum is now untenable regardless, since
+> most of its members cannot be tested on the target hardware.
+>
+> **3. The state machine needs a hold threshold and chord abandonment.**
+> This is the load-bearing change. Left Control is a chord key: `Ctrl-C`, `Ctrl-A`, `Ctrl-E`,
+> `Ctrl-D`. The state machine below begins capturing on key-down, so **as written it would start
+> a dictation take on every `Ctrl-C`.** Required behaviour instead:
+>
+> - Key down starts a timer, not the microphone. Threshold roughly 250 ms, tunable.
+> - Any other key down before the threshold abandons the pending take and lets the chord pass
+>   through untouched.
+> - Threshold elapses with nothing else pressed: begin capturing.
+> - Key up commits, but only if capture had actually begun.
+>
+> `HotkeyInput` therefore needs a `otherKeyDown` case and a `thresholdElapsed` case, and the
+> tests below need new cases covering: chord suppression, threshold not yet reached, and a
+> release before the threshold producing no take at all.
+>
+> **Still correct and worth keeping:** the pure state machine / event tap split, time arriving as
+> a parameter rather than read from the clock, latch-on-double-tap, escape-to-cancel, and the
+> `.tapDisabledByTimeout` re-enable handling.
+>
+> **Also fix while rewriting (defect found in Task 3):** the Accessibility check
+> `AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true])`
+> is a **hard compile error** under Swift 6 strict concurrency in this package, not a warning.
+> Use the documented literal string key `"AXTrustedCheckOptionPrompt"` instead. `EventTapHotkeySource`
+> in Step 6 below contains this exact defect.
+
+---
 
 **Interfaces:**
 - Consumes: nothing from earlier tasks.
-- Produces: `enum HotkeyKey`, `enum HotkeyInput { case keyDown(at: Date), keyUp(at: Date), escapePressed }`, `enum HotkeyAction { case none, beginHold, commit, beginLatch, cancel }`, `struct HotkeyStateMachine` with `mutating func handle(_ input: HotkeyInput) -> HotkeyAction`, and `final class EventTapHotkeySource`. Used by Task 12.
+- Produces: `struct HotkeyKey` (captured keycode + flag mask + class), `enum HotkeyInput { case keyDown(at: Date), keyUp(at: Date), otherKeyDown(at: Date), thresholdElapsed(at: Date), escapePressed }`, `enum HotkeyAction { case none, beginHold, commit, beginLatch, cancel }`, `struct HotkeyStateMachine` with `mutating func handle(_ input: HotkeyInput) -> HotkeyAction`, and `final class EventTapHotkeySource`. Used by Task 12.
 
-**Behaviour being specified.** Hold the key and release: one take. Two quick presses inside the
+**Behaviour being specified.** Hold the key past the threshold and release: one take. A chord
+inside the threshold: no take, and the chord passes through. Two quick presses inside the
 double-tap window: latch the mic open until the next press commits it. Escape while capturing:
 throw the take away.
 
