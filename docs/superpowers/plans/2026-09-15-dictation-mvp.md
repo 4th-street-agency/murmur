@@ -2465,7 +2465,11 @@ private var referenceDate: Date {
     var components = DateComponents()
     components.year = 2026; components.month = 9; components.day = 15
     components.hour = 15; components.minute = 42
-    components.timeZone = TimeZone(identifier: "America/New_York")
+    // Built in the machine's own zone, not a fixed one. The formatters under test use the
+    // system zone, which is correct product behaviour: a dictation log should be stamped in
+    // the writer's local time. Pinning a zone here instead made the test pass only in that
+    // zone — it failed on a machine in America/Chicago.
+    components.timeZone = .current
     return Calendar(identifier: .gregorian).date(from: components)!
 }
 
