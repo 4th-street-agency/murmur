@@ -22,3 +22,20 @@ import Testing
     #expect(take.wasInserted == false)
     #expect(take.text == "On my way.")
 }
+
+// The two below exercise the `sampleRate > 0` guard itself. Without them the guard is
+// untested: the empty-samples case above returns 0 whether or not the guard exists,
+// so deleting the guard would leave every test passing while NaN and Inf reach
+// Tasks 6, 7, 10 and 12.
+
+@Test func aZeroSampleRateYieldsZeroDurationRatherThanNaN() {
+    let samples = AudioSamples(values: [1, 2, 3], sampleRate: 0)
+    #expect(samples.duration == 0)
+    #expect(!samples.duration.isNaN)
+}
+
+@Test func aNegativeSampleRateYieldsZeroDurationRatherThanANegativeOne() {
+    let samples = AudioSamples(values: [1, 2, 3], sampleRate: -16_000)
+    #expect(samples.duration == 0)
+    #expect(samples.duration >= 0)
+}
