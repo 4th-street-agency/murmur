@@ -835,6 +835,23 @@ import Testing
     #expect(AudioSamples(values: [], sampleRate: 16_000).duration == 0)
 }
 
+// The two below exercise the `sampleRate > 0` guard itself. Without them the guard is
+// untested: the empty-samples case above returns 0 whether or not the guard exists,
+// so deleting the guard would leave every test passing while NaN and Inf reach
+// Tasks 6, 7, 10 and 12.
+
+@Test func aZeroSampleRateYieldsZeroDurationRatherThanNaN() {
+    let samples = AudioSamples(values: [1, 2, 3], sampleRate: 0)
+    #expect(samples.duration == 0)
+    #expect(!samples.duration.isNaN)
+}
+
+@Test func aNegativeSampleRateYieldsZeroDurationRatherThanANegativeOne() {
+    let samples = AudioSamples(values: [1, 2, 3], sampleRate: -16_000)
+    #expect(samples.duration == 0)
+    #expect(samples.duration >= 0)
+}
+
 @Test func dictationTakeDefaultsToNotInserted() {
     let take = DictationTake(
         startedAt: Date(timeIntervalSince1970: 0),
@@ -915,7 +932,7 @@ public struct DictationTake: Sendable, Equatable, Identifiable {
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `swift test --filter MurmurCoreTests`
-Expected: PASS, 4 tests.
+Expected: PASS, 6 tests.
 
 - [ ] **Step 5: Commit**
 
