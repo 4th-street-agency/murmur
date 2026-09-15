@@ -40,13 +40,11 @@ public actor ParakeetTranscriber: Transcriber {
     }
 
     private func loadedManager() async throws -> AsrManager {
-        if let loadTask {
+        if let existing = loadTask {
             do {
-                return try await loadTask.value
+                return try await existing.value
             } catch {
-                // A failed load must not be cached forever: a transient failure during
-                // the first download would otherwise make dictation permanently dead.
-                self.loadTask = nil
+                discard(existing)
                 throw error
             }
         }
@@ -69,9 +67,21 @@ public actor ParakeetTranscriber: Transcriber {
         do {
             return try await task.value
         } catch {
-            self.loadTask = nil
+            discard(task)
             throw error
         }
+    }
+
+    /// Forgets a failed load so the next caller can retry, but only if no one has
+    /// since stored a newer attempt.
+    ///
+    /// The identity check is not decoration. Several callers can be awaiting the same
+    /// failing task. They resume independently, and the actor can admit a fresh caller
+    /// between those resumptions. Clearing unconditionally would let a late resumer
+    /// wipe that newer caller's in-flight load, causing a redundant one. `Task`
+    /// conforms to `Equatable`, so comparing identity is enough.
+    private func discard(_ failed: Task<AsrManager, Error>) {
+        if loadTask == failed { loadTask = nil }
     }
 
     public func transcribe(_ samples: AudioSamples) async throws -> Transcription {
