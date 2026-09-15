@@ -1,0 +1,34 @@
+name: Murmur
+options:
+  bundleIdPrefix: com.isaacwinters
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  MurmurKit:
+    path: .
+targets:
+  Murmur:
+    type: application
+    platform: macOS
+    sources: [App]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleShortVersionString: "0.1.0"
+        LSMinimumSystemVersion: "26.0"
+        LSUIElement: true
+        NSMicrophoneUsageDescription: "Murmur listens when you hold the dictation key, and turns what you say into text on this Mac."
+    entitlements:
+      path: App/Murmur.entitlements
+    dependencies:
+      - package: MurmurKit
+        product: Dictation
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.isaacwinters.murmur
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: NO
+        SWIFT_VERSION: "6.0"
+        MARKETING_VERSION: "0.1.0"
+        CODE_SIGN_IDENTITY: "-"

@@ -1,0 +1,45 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "MurmurKit",
+    platforms: [.macOS("26.0")],
+    products: [
+        .library(name: "MurmurCore", targets: ["MurmurCore"]),
+        .library(name: "SpeechCore", targets: ["SpeechCore"]),
+        .library(name: "AudioCapture", targets: ["AudioCapture"]),
+        .library(name: "TextInjection", targets: ["TextInjection"]),
+        .library(name: "HotkeyEngine", targets: ["HotkeyEngine"]),
+        .library(name: "Vault", targets: ["Vault"]),
+        .library(name: "MurmurUI", targets: ["MurmurUI"]),
+        .library(name: "Dictation", targets: ["Dictation"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.15.7")
+    ],
+    targets: [
+        .target(name: "MurmurCore"),
+        .target(name: "SpeechCore", dependencies: [
+            "MurmurCore", .product(name: "FluidAudio", package: "FluidAudio")
+        ]),
+        .target(name: "AudioCapture", dependencies: [
+            "MurmurCore", .product(name: "FluidAudio", package: "FluidAudio")
+        ]),
+        .target(name: "TextInjection", dependencies: ["MurmurCore"]),
+        .target(name: "HotkeyEngine", dependencies: ["MurmurCore"]),
+        .target(name: "Vault", dependencies: ["MurmurCore"]),
+        .target(name: "MurmurUI", dependencies: ["MurmurCore"]),
+        .target(name: "Dictation", dependencies: [
+            "MurmurCore", "SpeechCore", "AudioCapture",
+            "TextInjection", "HotkeyEngine", "Vault", "MurmurUI",
+        ]),
+        .testTarget(name: "MurmurCoreTests", dependencies: ["MurmurCore"]),
+        .testTarget(name: "SpeechCoreTests", dependencies: ["SpeechCore"]),
+        .testTarget(name: "AudioCaptureTests", dependencies: ["AudioCapture"]),
+        .testTarget(name: "TextInjectionTests", dependencies: ["TextInjection"]),
+        .testTarget(name: "HotkeyEngineTests", dependencies: ["HotkeyEngine"]),
+        .testTarget(name: "VaultTests", dependencies: ["Vault"]),
+        .testTarget(name: "MurmurUITests", dependencies: ["MurmurUI"]),
+        .testTarget(name: "DictationTests", dependencies: ["Dictation"]),
+    ]
+)
