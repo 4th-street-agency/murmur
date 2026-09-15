@@ -46,9 +46,20 @@ asset availability and real accuracy are untested.** Phase 0 exists to test them
 ### Third-party dependency
 
 [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache-2.0, Swift, CoreML, ANE).
-Verified to exist and to ship: Parakeet TDT v3 (0.6b) batch ASR, Parakeet EOU (120m) streaming
-ASR with end-of-utterance detection, speaker diarization (streaming and offline), speaker
-embedding extraction, Silero VAD, and inverse text normalization. SPM, `from: "0.12.4"`.
+Verified to exist and to ship: Parakeet TDT batch ASR, Parakeet EOU (120m) streaming ASR with
+end-of-utterance detection, speaker diarization (streaming and offline), speaker embedding
+extraction, Silero VAD, and inverse text normalization. SPM, `from: "0.15.7"`.
+
+**Resolved and inspected on 15 September 2026 at version 0.15.7**, which also pulls a 49 MB
+binary xcframework (`NemoTextProcessing`) for inverse text normalization. Two findings from
+reading the resolved source rather than the published docs:
+
+- The docs show `transcribe(_:source:)`. That parameter no longer exists. The real signature is
+  `transcribe(_:decoderState: inout TdtDecoderState, language:)`, with overloads for
+  `[Float]`, `AVAudioPCMBuffer` and `URL`.
+- `AsrModelVersion.v2` is **English-only and more accurate on English long-form** than the
+  multilingual `.v3`, which covers 25 European languages. `.v2` is therefore the default for
+  dictation, and `.v3` is the setting for anyone dictating in another language.
 
 **Correction recorded:** Parakeet is the ASR model. It does not do diarization. FluidAudio's
 diarization is a separate model pipeline (Sortformer for streaming, segmentation plus speaker
