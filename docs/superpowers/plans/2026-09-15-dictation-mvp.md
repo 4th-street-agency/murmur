@@ -1562,74 +1562,191 @@ git commit -m "feat: add text injection with secure-input and blocklist guards"
 
 ---
 
-## Task 9: Hotkey state machine
+## Task 9: Hotkey engine
+
+**Rewritten 15 September 2026 after spike 002.** The original version defaulted to `fn`, used a
+closed five-case enum, and began capturing on key-down. Spike 002 established that `fn` produces
+zero `CGEventTap` events on the target hardware, that F13 does not exist on it, and that left
+Control is the chosen binding. Because left Control is a chord key, capturing on key-down would
+start a dictation take on every `Ctrl-C`.
 
 **Files:**
 - Create: `Sources/HotkeyEngine/HotkeyKey.swift`
 - Create: `Sources/HotkeyEngine/HotkeyStateMachine.swift`
 - Create: `Sources/HotkeyEngine/EventTapHotkeySource.swift`
+- Test: `Tests/HotkeyEngineTests/HotkeyKeyTests.swift`
 - Test: `Tests/HotkeyEngineTests/HotkeyStateMachineTests.swift`
+- Delete: `Tests/HotkeyEngineTests/Placeholder.swift`
 
-**Read first:** `docs/spikes/002-hotkey.md`.
-
----
-
-> ## ⚠️ THIS TASK MUST BE REWRITTEN BEFORE IT IS DISPATCHED
->
-> Spike 002 ran on 15 September 2026 and invalidated this task's central design.
-> The steps below are preserved for their still-correct parts, but **do not implement
-> them as written**. Three things changed.
->
-> **1. The default key was wrong, and so was the fallback list.**
-> `fn` produces **zero** `CGEventTap` events on this hardware. Not intermittent: none at all,
-> across a full session in which every other key logged correctly. `F13` does not exist on a
-> MacBook Air. Right Command, right Option and F5 were never confirmed. Three of the five cases
-> in the `HotkeyKey` enum below are unusable or unverified.
-> **The default is now left Control (keycode 59, `maskControl` `0x40000`).**
->
-> **2. `HotkeyKey` becomes a captured value, not a closed enum.**
-> Onboarding will let the user press any key to bind it, so the type must represent an arbitrary
-> captured key: keycode, flag mask, and key class (plain key / left-or-right modifier / special).
-> The five named cases survive only as presets. A fixed enum is now untenable regardless, since
-> most of its members cannot be tested on the target hardware.
->
-> **3. The state machine needs a hold threshold and chord abandonment.**
-> This is the load-bearing change. Left Control is a chord key: `Ctrl-C`, `Ctrl-A`, `Ctrl-E`,
-> `Ctrl-D`. The state machine below begins capturing on key-down, so **as written it would start
-> a dictation take on every `Ctrl-C`.** Required behaviour instead:
->
-> - Key down starts a timer, not the microphone. Threshold roughly 250 ms, tunable.
-> - Any other key down before the threshold abandons the pending take and lets the chord pass
->   through untouched.
-> - Threshold elapses with nothing else pressed: begin capturing.
-> - Key up commits, but only if capture had actually begun.
->
-> `HotkeyInput` therefore needs a `otherKeyDown` case and a `thresholdElapsed` case, and the
-> tests below need new cases covering: chord suppression, threshold not yet reached, and a
-> release before the threshold producing no take at all.
->
-> **Still correct and worth keeping:** the pure state machine / event tap split, time arriving as
-> a parameter rather than read from the clock, latch-on-double-tap, escape-to-cancel, and the
-> `.tapDisabledByTimeout` re-enable handling.
->
-> **Also fix while rewriting (defect found in Task 3):** the Accessibility check
-> `AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true])`
-> is a **hard compile error** under Swift 6 strict concurrency in this package, not a warning.
-> Use the documented literal string key `"AXTrustedCheckOptionPrompt"` instead. `EventTapHotkeySource`
-> in Step 6 below contains this exact defect.
-
----
+**Read first:** `docs/spikes/002-hotkey.md`. Its "established / inferred / unknown" sections are
+load-bearing here. In particular, left Control's flag value is a **prediction**, not a
+measurement, and Step 9 below verifies it.
 
 **Interfaces:**
 - Consumes: nothing from earlier tasks.
-- Produces: `struct HotkeyKey` (captured keycode + flag mask + class), `enum HotkeyInput { case keyDown(at: Date), keyUp(at: Date), otherKeyDown(at: Date), thresholdElapsed(at: Date), escapePressed }`, `enum HotkeyAction { case none, beginHold, commit, beginLatch, cancel }`, `struct HotkeyStateMachine` with `mutating func handle(_ input: HotkeyInput) -> HotkeyAction`, and `final class EventTapHotkeySource`. Used by Task 12.
+- Produces: `struct HotkeyKey` (captured keycode, kind, modifier mask, device mask, display name) with static presets and `HotkeyKey.default`; `enum HotkeyInput { case keyDown(at: Date), keyUp(at: Date), otherKeyDown(at: Date), thresholdElapsed(at: Date), escapePressed }`; `enum HotkeyAction { case none, armThreshold, beginHold, beginLatch, commit, cancel }`; `struct HotkeyStateMachine` with `init(holdThreshold: TimeInterval, doubleTapWindow: TimeInterval)` and `mutating func handle(_ input: HotkeyInput) -> HotkeyAction`; `final class EventTapHotkeySource`. Used by Task 12.
 
-**Behaviour being specified.** Hold the key past the threshold and release: one take. A chord
-inside the threshold: no take, and the chord passes through. Two quick presses inside the
-double-tap window: latch the mic open until the next press commits it. Escape while capturing:
-throw the take away.
+**Behaviour being specified.**
 
-- [ ] **Step 1: Write the failing test**
+| Situation | Result |
+|---|---|
+| Key held past the threshold, then released | One take |
+| Key pressed and released before the threshold | No take. The press arms double-tap. |
+| Another key pressed before the threshold | No take. The chord passes through untouched. |
+| Two quick presses inside the double-tap window | Latch the microphone open until the next press commits |
+| Another key pressed while already capturing | Ignored. The chord window has passed; the user is typing. |
+| Escape while capturing | Throw the take away |
+
+**Why `armThreshold` exists.** The state machine stays pure: it never reads a clock and never
+schedules anything. On key-down it returns `.armThreshold`, which tells the shell to schedule a
+`.thresholdElapsed` input. That keeps every timing rule unit-testable with no waiting.
+
+- [ ] **Step 1: Write the failing tests for HotkeyKey**
+
+`Tests/HotkeyEngineTests/HotkeyKeyTests.swift`:
+
+```swift
+import Testing
+@testable import HotkeyEngine
+
+@Test func defaultKeyIsLeftControl() {
+    let key = HotkeyKey.default
+    #expect(key.keyCode == 59)
+    #expect(key.kind == .modifier)
+    #expect(key.modifierMask == 0x40000)
+    #expect(key.deviceMask == 0x1)
+    #expect(key.displayName == "left Control")
+}
+
+@Test func leftAndRightVariantsOfTheSameModifierDifferOnlyBySideInfo() {
+    #expect(HotkeyKey.leftCommand.modifierMask == HotkeyKey.rightCommand.modifierMask)
+    #expect(HotkeyKey.leftCommand.keyCode != HotkeyKey.rightCommand.keyCode)
+    #expect(HotkeyKey.leftCommand.deviceMask != HotkeyKey.rightCommand.deviceMask)
+}
+
+@Test func aModifierKeyMatchesFlagsCarryingItsDeviceBit() {
+    let observed: UInt64 = 0x40000 | 0x100 | 0x1     // left Control held, plus baseline
+    #expect(HotkeyKey.leftControl.matches(flags: observed))
+}
+
+@Test func aModifierKeyDoesNotMatchTheOtherSidesDeviceBit() {
+    let rightControlHeld: UInt64 = 0x40000 | 0x100 | 0x2000
+    #expect(!HotkeyKey.leftControl.matches(flags: rightControlHeld))
+}
+
+@Test func aModifierKeyDoesNotMatchWhenItsClassBitIsAbsent() {
+    let leftShiftHeld: UInt64 = 0x20000 | 0x100 | 0x2
+    #expect(!HotkeyKey.leftControl.matches(flags: leftShiftHeld))
+}
+
+@Test func anArbitraryCapturedPlainKeyCanBeBound() {
+    let captured = HotkeyKey(keyCode: 96, kind: .plain, modifierMask: 0,
+                             deviceMask: 0, displayName: "F5")
+    #expect(captured.kind == .plain)
+    #expect(captured.keyCode == 96)
+}
+
+@Test func plainKeysNeverMatchOnFlags() {
+    let captured = HotkeyKey(keyCode: 96, kind: .plain, modifierMask: 0,
+                             deviceMask: 0, displayName: "F5")
+    #expect(!captured.matches(flags: 0x40000 | 0x100 | 0x1))
+}
+
+@Test func hotkeyKeySurvivesACodableRoundTrip() throws {
+    let encoded = try JSONEncoder().encode(HotkeyKey.default)
+    let decoded = try JSONDecoder().decode(HotkeyKey.self, from: encoded)
+    #expect(decoded == HotkeyKey.default)
+}
+```
+
+- [ ] **Step 2: Run the tests to verify they fail**
+
+Run: `swift test --filter HotkeyKeyTests`
+Expected: FAIL, `cannot find 'HotkeyKey' in scope`.
+
+- [ ] **Step 3: Write HotkeyKey**
+
+`Sources/HotkeyEngine/HotkeyKey.swift`. The device masks are Apple's `NX_DEVICE*KEYMASK`
+constants, recorded in `docs/spikes/002-hotkey.md`. Only the left-Shift value was observed
+directly; the rest are documented constants.
+
+```swift
+import Foundation
+
+/// A key captured from the keyboard and bound to dictation.
+///
+/// Stored as a value rather than an enum case so onboarding can bind whatever
+/// the user presses. The named presets below are conveniences, not the whole set.
+public struct HotkeyKey: Sendable, Equatable, Codable {
+    public enum Kind: String, Sendable, Equatable, Codable {
+        /// Arrives as `.keyDown` / `.keyUp` with a keycode.
+        case plain
+        /// Arrives as `.flagsChanged`; identified by mask bits rather than key events.
+        case modifier
+    }
+
+    public let keyCode: Int64
+    public let kind: Kind
+    /// The modifier class bit, e.g. `0x40000` for Control. Zero for plain keys.
+    public let modifierMask: UInt64
+    /// Apple's device-dependent bit identifying which side, e.g. `0x1` for left Control.
+    /// Zero for plain keys.
+    public let deviceMask: UInt64
+    public let displayName: String
+
+    public init(
+        keyCode: Int64,
+        kind: Kind,
+        modifierMask: UInt64,
+        deviceMask: UInt64,
+        displayName: String
+    ) {
+        self.keyCode = keyCode
+        self.kind = kind
+        self.modifierMask = modifierMask
+        self.deviceMask = deviceMask
+        self.displayName = displayName
+    }
+
+    /// True when `flags` indicate this specific key is held.
+    /// Both the class bit and the side bit must be present, so left and right
+    /// variants of the same modifier never match each other.
+    public func matches(flags: UInt64) -> Bool {
+        guard kind == .modifier else { return false }
+        return (flags & modifierMask) == modifierMask
+            && (flags & deviceMask) == deviceMask
+    }
+
+    public static let leftControl  = HotkeyKey(keyCode: 59, kind: .modifier,
+        modifierMask: 0x40000, deviceMask: 0x1,    displayName: "left Control")
+    public static let rightControl = HotkeyKey(keyCode: 62, kind: .modifier,
+        modifierMask: 0x40000, deviceMask: 0x2000, displayName: "right Control")
+    public static let leftCommand  = HotkeyKey(keyCode: 55, kind: .modifier,
+        modifierMask: 0x100000, deviceMask: 0x8,   displayName: "left Command")
+    public static let rightCommand = HotkeyKey(keyCode: 54, kind: .modifier,
+        modifierMask: 0x100000, deviceMask: 0x10,  displayName: "right Command")
+    public static let leftOption   = HotkeyKey(keyCode: 58, kind: .modifier,
+        modifierMask: 0x80000, deviceMask: 0x20,   displayName: "left Option")
+    public static let rightOption  = HotkeyKey(keyCode: 61, kind: .modifier,
+        modifierMask: 0x80000, deviceMask: 0x40,   displayName: "right Option")
+
+    /// Spike 002: `fn` produces no events on this hardware and F13 does not exist on it.
+    /// Left Control is the measured-viable default.
+    public static let `default` = HotkeyKey.leftControl
+}
+```
+
+Delete `Sources/HotkeyEngine/Placeholder.swift`.
+
+- [ ] **Step 4: Run the tests to verify they pass**
+
+Run: `swift test --filter HotkeyKeyTests`
+Expected: PASS, 8 tests.
+
+- [ ] **Step 5: Write the failing tests for the state machine**
+
+`Tests/HotkeyEngineTests/HotkeyStateMachineTests.swift`. Delete
+`Tests/HotkeyEngineTests/Placeholder.swift` if it still exists.
 
 ```swift
 import Foundation
@@ -1639,81 +1756,168 @@ import Testing
 private let t0 = Date(timeIntervalSince1970: 1_000)
 private func at(_ offset: TimeInterval) -> Date { t0.addingTimeInterval(offset) }
 
-@Test func pressThenReleaseIsASingleHoldTake() {
-    var machine = HotkeyStateMachine()
-    #expect(machine.handle(.keyDown(at: at(0))) == .beginHold)
-    #expect(machine.handle(.keyUp(at: at(1.0))) == .commit)
+private func machine() -> HotkeyStateMachine {
+    HotkeyStateMachine(holdThreshold: 0.25, doubleTapWindow: 0.3)
 }
 
-@Test func twoQuickPressesLatchInsteadOfCommittingTwice() {
-    var machine = HotkeyStateMachine(doubleTapWindow: 0.3)
-    _ = machine.handle(.keyDown(at: at(0)))
-    _ = machine.handle(.keyUp(at: at(0.1)))
-    #expect(machine.handle(.keyDown(at: at(0.2))) == .beginLatch)
+// MARK: - The threshold
+
+@Test func keyDownArmsTheThresholdRatherThanCapturingImmediately() {
+    var m = machine()
+    #expect(m.handle(.keyDown(at: at(0))) == .armThreshold)
 }
 
-@Test func aSecondPressAfterTheWindowStartsAFreshHold() {
-    var machine = HotkeyStateMachine(doubleTapWindow: 0.3)
-    _ = machine.handle(.keyDown(at: at(0)))
-    _ = machine.handle(.keyUp(at: at(0.1)))
-    #expect(machine.handle(.keyDown(at: at(5.0))) == .beginHold)
+@Test func captureBeginsOnlyOnceTheThresholdElapses() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    #expect(m.handle(.thresholdElapsed(at: at(0.25))) == .beginHold)
 }
 
-@Test func releasingTheKeyWhileLatchedDoesNotCommit() {
-    var machine = HotkeyStateMachine(doubleTapWindow: 0.3)
-    _ = machine.handle(.keyDown(at: at(0)))
-    _ = machine.handle(.keyUp(at: at(0.1)))
-    _ = machine.handle(.keyDown(at: at(0.2)))
-    #expect(machine.handle(.keyUp(at: at(0.3))) == .none)
+@Test func releasingBeforeTheThresholdProducesNoTake() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    #expect(m.handle(.keyUp(at: at(0.1))) == .none)
+}
+
+@Test func releasingAfterTheThresholdCommits() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    _ = m.handle(.thresholdElapsed(at: at(0.25)))
+    #expect(m.handle(.keyUp(at: at(2.0))) == .commit)
+}
+
+// MARK: - Chords, the reason the threshold exists
+
+@Test func anotherKeyBeforeTheThresholdAbandonsTheTake() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    #expect(m.handle(.otherKeyDown(at: at(0.05))) == .none)
+}
+
+@Test func aChordDoesNotCaptureEvenIfTheThresholdFiresLate() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    _ = m.handle(.otherKeyDown(at: at(0.05)))
+    #expect(m.handle(.thresholdElapsed(at: at(0.25))) == .none)
+}
+
+@Test func releasingAfterAChordCommitsNothing() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    _ = m.handle(.otherKeyDown(at: at(0.05)))
+    #expect(m.handle(.keyUp(at: at(0.2))) == .none)
+}
+
+@Test func anotherKeyWhileAlreadyCapturingIsIgnored() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    _ = m.handle(.thresholdElapsed(at: at(0.25)))
+    #expect(m.handle(.otherKeyDown(at: at(0.5))) == .none)
+    #expect(m.handle(.keyUp(at: at(1.0))) == .commit)
+}
+
+// MARK: - Latching
+
+@Test func twoQuickPressesLatch() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    _ = m.handle(.keyUp(at: at(0.1)))
+    #expect(m.handle(.keyDown(at: at(0.2))) == .beginLatch)
+}
+
+@Test func aSecondPressAfterTheWindowArmsTheThresholdAgain() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    _ = m.handle(.keyUp(at: at(0.1)))
+    #expect(m.handle(.keyDown(at: at(5.0))) == .armThreshold)
+}
+
+@Test func aChordDoesNotArmTheLatch() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    _ = m.handle(.otherKeyDown(at: at(0.05)))
+    _ = m.handle(.keyUp(at: at(0.1)))
+    #expect(m.handle(.keyDown(at: at(0.2))) == .armThreshold)
+}
+
+@Test func releasingWhileLatchedKeepsTheMicrophoneOpen() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    _ = m.handle(.keyUp(at: at(0.1)))
+    _ = m.handle(.keyDown(at: at(0.2)))
+    #expect(m.handle(.keyUp(at: at(0.3))) == .none)
 }
 
 @Test func pressingAgainWhileLatchedCommits() {
-    var machine = HotkeyStateMachine(doubleTapWindow: 0.3)
-    _ = machine.handle(.keyDown(at: at(0)))
-    _ = machine.handle(.keyUp(at: at(0.1)))
-    _ = machine.handle(.keyDown(at: at(0.2)))
-    _ = machine.handle(.keyUp(at: at(0.3)))
-    #expect(machine.handle(.keyDown(at: at(4.0))) == .commit)
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    _ = m.handle(.keyUp(at: at(0.1)))
+    _ = m.handle(.keyDown(at: at(0.2)))
+    _ = m.handle(.keyUp(at: at(0.3)))
+    #expect(m.handle(.keyDown(at: at(4.0))) == .commit)
 }
 
-@Test func escapeWhileHoldingCancelsTheTake() {
-    var machine = HotkeyStateMachine()
-    _ = machine.handle(.keyDown(at: at(0)))
-    #expect(machine.handle(.escapePressed) == .cancel)
+// MARK: - Cancelling
+
+@Test func escapeWhileCapturingCancels() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    _ = m.handle(.thresholdElapsed(at: at(0.25)))
+    #expect(m.handle(.escapePressed) == .cancel)
 }
 
-@Test func escapeWhileLatchedCancelsTheTake() {
-    var machine = HotkeyStateMachine(doubleTapWindow: 0.3)
-    _ = machine.handle(.keyDown(at: at(0)))
-    _ = machine.handle(.keyUp(at: at(0.1)))
-    _ = machine.handle(.keyDown(at: at(0.2)))
-    #expect(machine.handle(.escapePressed) == .cancel)
+@Test func escapeWhileLatchedCancels() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    _ = m.handle(.keyUp(at: at(0.1)))
+    _ = m.handle(.keyDown(at: at(0.2)))
+    #expect(m.handle(.escapePressed) == .cancel)
+}
+
+@Test func escapeBeforeTheThresholdCancelsNothingButDisarms() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    #expect(m.handle(.escapePressed) == .none)
+    #expect(m.handle(.thresholdElapsed(at: at(0.25))) == .none)
 }
 
 @Test func escapeWhenIdleDoesNothing() {
-    var machine = HotkeyStateMachine()
-    #expect(machine.handle(.escapePressed) == .none)
+    var m = machine()
+    #expect(m.handle(.escapePressed) == .none)
 }
+
+@Test func afterCancellingTheNextPressArmsAFreshThreshold() {
+    var m = machine()
+    _ = m.handle(.keyDown(at: at(0)))
+    _ = m.handle(.thresholdElapsed(at: at(0.25)))
+    _ = m.handle(.escapePressed)
+    #expect(m.handle(.keyDown(at: at(1.0))) == .armThreshold)
+}
+
+// MARK: - Stray input
 
 @Test func releasingWithoutPressingDoesNothing() {
-    var machine = HotkeyStateMachine()
-    #expect(machine.handle(.keyUp(at: at(0))) == .none)
+    var m = machine()
+    #expect(m.handle(.keyUp(at: at(0))) == .none)
 }
 
-@Test func afterCancellingTheNextPressStartsAFreshHold() {
-    var machine = HotkeyStateMachine()
-    _ = machine.handle(.keyDown(at: at(0)))
-    _ = machine.handle(.escapePressed)
-    #expect(machine.handle(.keyDown(at: at(1.0))) == .beginHold)
+@Test func aStrayThresholdWhenIdleDoesNothing() {
+    var m = machine()
+    #expect(m.handle(.thresholdElapsed(at: at(0.25))) == .none)
+}
+
+@Test func anotherKeyWhenIdleDoesNothing() {
+    var m = machine()
+    #expect(m.handle(.otherKeyDown(at: at(0))) == .none)
 }
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [ ] **Step 6: Run the tests to verify they fail**
 
-Run: `swift test --filter HotkeyEngineTests`
+Run: `swift test --filter HotkeyStateMachineTests`
 Expected: FAIL, `cannot find 'HotkeyStateMachine' in scope`.
 
-- [ ] **Step 3: Write the minimal implementation**
+- [ ] **Step 7: Write the state machine**
 
 `Sources/HotkeyEngine/HotkeyStateMachine.swift`:
 
@@ -1723,62 +1927,102 @@ import Foundation
 public enum HotkeyInput: Sendable, Equatable {
     case keyDown(at: Date)
     case keyUp(at: Date)
+    /// Any key other than the bound one went down. Signals a chord.
+    case otherKeyDown(at: Date)
+    /// The shell's scheduled threshold fired. Only meaningful while a press is pending.
+    case thresholdElapsed(at: Date)
     case escapePressed
 }
 
 public enum HotkeyAction: Sendable, Equatable {
     case none
+    /// Schedule a `.thresholdElapsed` input after the hold threshold.
+    case armThreshold
     case beginHold
-    case commit
     case beginLatch
+    case commit
     case cancel
 }
 
 /// Turns raw key transitions into dictation intent.
-/// Pure and deterministic: time arrives as a parameter, never read from the clock.
+///
+/// Pure and deterministic: time arrives as a parameter, never read from a clock,
+/// and nothing is scheduled here. The shell schedules `.thresholdElapsed` when
+/// told to by `.armThreshold`.
+///
+/// The threshold exists because the default key is a modifier that is also used in
+/// chords. Without it, every `Ctrl-C` would start a dictation take.
 public struct HotkeyStateMachine: Sendable {
     private enum State: Sendable {
         case idle
+        /// Key is down but the threshold has not fired yet. Could still turn out to be a chord.
+        case pending
+        /// Threshold passed with no other key. Capturing.
         case holding
+        /// Microphone latched open by a double tap.
         case latched
+        /// A chord was detected. Wait for the key to come back up, doing nothing.
+        case abandoned
     }
 
     private var state: State = .idle
     private var lastReleaseAt: Date?
+    private let holdThreshold: TimeInterval
     private let doubleTapWindow: TimeInterval
 
-    public init(doubleTapWindow: TimeInterval = 0.3) {
+    public init(holdThreshold: TimeInterval = 0.25, doubleTapWindow: TimeInterval = 0.3) {
+        self.holdThreshold = holdThreshold
         self.doubleTapWindow = doubleTapWindow
     }
 
     public mutating func handle(_ input: HotkeyInput) -> HotkeyAction {
         switch (state, input) {
+
         case (.idle, .keyDown(let now)):
             if let last = lastReleaseAt, now.timeIntervalSince(last) <= doubleTapWindow {
                 state = .latched
                 lastReleaseAt = nil
                 return .beginLatch
             }
+            state = .pending
+            return .armThreshold
+
+        case (.pending, .thresholdElapsed):
             state = .holding
             return .beginHold
+
+        case (.pending, .otherKeyDown):
+            state = .abandoned
+            return .none
+
+        case (.pending, .keyUp(let now)):
+            state = .idle
+            lastReleaseAt = now
+            return .none
+
+        case (.pending, .escapePressed):
+            state = .abandoned
+            return .none
+
+        case (.abandoned, .keyUp):
+            state = .idle
+            lastReleaseAt = nil
+            return .none
 
         case (.holding, .keyUp(let now)):
             state = .idle
             lastReleaseAt = now
             return .commit
 
-        case (.latched, .keyUp):
-            return .none
+        case (.holding, .escapePressed), (.latched, .escapePressed):
+            state = .idle
+            lastReleaseAt = nil
+            return .cancel
 
         case (.latched, .keyDown):
             state = .idle
             lastReleaseAt = nil
             return .commit
-
-        case (.holding, .escapePressed), (.latched, .escapePressed):
-            state = .idle
-            lastReleaseAt = nil
-            return .cancel
 
         default:
             return .none
@@ -1787,107 +2031,98 @@ public struct HotkeyStateMachine: Sendable {
 }
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [ ] **Step 8: Run the tests to verify they pass**
 
-Run: `swift test --filter HotkeyEngineTests`
-Expected: PASS, 10 tests.
+Run: `swift test --filter HotkeyStateMachineTests`
+Expected: PASS, 21 tests.
 
-- [ ] **Step 5: Write the key descriptor**
+- [ ] **Step 9: Verify spike 002's prediction about left Control**
 
-`Sources/HotkeyEngine/HotkeyKey.swift`. Set `default` to whatever spike 002 concluded.
+`docs/spikes/002-hotkey.md` predicts, but never measured, that left Control held alone reports
+flags `0x40101` (262401) at keycode 59. Confirm it before building the event tap on top of it.
+
+Write a temporary scratch file at `/tmp/verify-ctrl.swift`, run it, hold left Control, and read
+the printed flags:
 
 ```swift
-import CoreGraphics
-import Foundation
+import Cocoa
 
-public enum HotkeyKey: String, Sendable, CaseIterable {
-    case fn
-    case rightCommand
-    case rightOption
-    case f13
-    case f5
+guard AXIsProcessTrustedWithOptions(
+    ["AXTrustedCheckOptionPrompt" as CFString: true] as CFDictionary
+) else { print("Grant Accessibility, then rerun."); exit(1) }
 
-    public static let `default`: HotkeyKey = .fn
-
-    public var displayName: String {
-        switch self {
-        case .fn:           return "fn"
-        case .rightCommand: return "right Command"
-        case .rightOption:  return "right Option"
-        case .f13:          return "F13"
-        case .f5:           return "F5"
-        }
-    }
-
-    /// Keycodes confirmed in docs/spikes/002-hotkey.md.
-    public var keyCode: Int64? {
-        switch self {
-        case .fn:           return nil   // arrives as a flag, not a keycode
-        case .rightCommand: return 54
-        case .rightOption:  return 61
-        case .f13:          return 105
-        case .f5:           return 96
-        }
-    }
-
-    /// True when this key reports through modifier flags rather than key events.
-    public var isModifierFlag: Bool {
-        switch self {
-        case .fn, .rightCommand, .rightOption: return true
-        case .f13, .f5:                        return false
-        }
-    }
-
-    public var flagMask: CGEventFlags? {
-        switch self {
-        case .fn:           return .maskSecondaryFn
-        case .rightCommand: return .maskCommand
-        case .rightOption:  return .maskAlternate
-        case .f13, .f5:     return nil
-        }
-    }
-}
+let tap = CGEvent.tapCreate(
+    tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+    eventsOfInterest: CGEventMask(1 << CGEventType.flagsChanged.rawValue),
+    callback: { _, _, event, _ in
+        let flags = event.flags.rawValue
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        print("keycode=\(code) flags=\(flags) (0x\(String(flags, radix: 16)))")
+        return Unmanaged.passUnretained(event)
+    }, userInfo: nil)!
+CFRunLoopAddSource(CFRunLoopGetCurrent(),
+                   CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0), .commonModes)
+CGEvent.tapEnable(tap: tap, enable: true)
+print("Hold left Control. Expecting keycode=59 flags=262401. Ctrl-C to quit.")
+CFRunLoopRun()
 ```
 
-- [ ] **Step 6: Write the event tap shell**
+Run: `swift /tmp/verify-ctrl.swift`
 
-`Sources/HotkeyEngine/EventTapHotkeySource.swift`:
+If the observed value differs, **the observed value wins**: correct `HotkeyKey.leftControl` and
+`docs/spikes/002-hotkey.md`, and say so in your report. A prediction that fails is information,
+not a problem. Delete `/tmp/verify-ctrl.swift` afterwards.
+
+Note the literal string `"AXTrustedCheckOptionPrompt"`. The documented constant
+`kAXTrustedCheckOptionPrompt.takeUnretainedValue()` is a **hard compile error** under Swift 6
+strict concurrency in this package. Spike 002 hit this; do not reintroduce it.
+
+- [ ] **Step 10: Write the event tap shell**
+
+`Sources/HotkeyEngine/EventTapHotkeySource.swift`. It observes, feeds the state machine, and
+schedules the threshold. It makes no decisions of its own.
 
 ```swift
 import ApplicationServices
 import Cocoa
 import Foundation
 
-/// Watches the keyboard and feeds a HotkeyStateMachine.
-/// All decisions live in the state machine; this type only observes.
+/// Watches the keyboard and drives a HotkeyStateMachine.
+/// All decisions live in the state machine; this type only observes and schedules.
 public final class EventTapHotkeySource: @unchecked Sendable {
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var machine: HotkeyStateMachine
     private let key: HotkeyKey
+    private let holdThreshold: TimeInterval
     private let onAction: @Sendable (HotkeyAction) -> Void
     private var wasKeyDown = false
+    private var thresholdWorkItem: DispatchWorkItem?
 
     private static let escapeKeyCode: Int64 = 53
 
     public init(
         key: HotkeyKey = .default,
+        holdThreshold: TimeInterval = 0.25,
         doubleTapWindow: TimeInterval = 0.3,
         onAction: @escaping @Sendable (HotkeyAction) -> Void
     ) {
         self.key = key
-        self.machine = HotkeyStateMachine(doubleTapWindow: doubleTapWindow)
+        self.holdThreshold = holdThreshold
+        self.machine = HotkeyStateMachine(
+            holdThreshold: holdThreshold, doubleTapWindow: doubleTapWindow
+        )
         self.onAction = onAction
     }
 
-    public static var hasAccessibilityPermission: Bool {
-        AXIsProcessTrusted()
-    }
+    public static var hasAccessibilityPermission: Bool { AXIsProcessTrusted() }
 
+    /// Prompts for Accessibility. The literal key string is deliberate: the documented
+    /// constant `kAXTrustedCheckOptionPrompt` fails to compile under Swift 6 strict concurrency.
     @discardableResult
     public static func requestAccessibilityPermission() -> Bool {
         AXIsProcessTrustedWithOptions(
-            [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
+            ["AXTrustedCheckOptionPrompt" as CFString: true] as CFDictionary
         )
     }
 
@@ -1902,9 +2137,9 @@ public final class EventTapHotkeySource: @unchecked Sendable {
             eventsOfInterest: CGEventMask(mask),
             callback: { _, type, event, refcon in
                 guard let refcon else { return Unmanaged.passUnretained(event) }
-                let source = Unmanaged<EventTapHotkeySource>
-                    .fromOpaque(refcon).takeUnretainedValue()
-                source.handle(type: type, event: event)
+                Unmanaged<EventTapHotkeySource>.fromOpaque(refcon)
+                    .takeUnretainedValue()
+                    .handle(type: type, event: event)
                 return Unmanaged.passUnretained(event)
             },
             userInfo: Unmanaged.passUnretained(self).toOpaque()
@@ -1924,6 +2159,8 @@ public final class EventTapHotkeySource: @unchecked Sendable {
     }
 
     public func stop() {
+        thresholdWorkItem?.cancel()
+        thresholdWorkItem = nil
         if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
         if let runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
@@ -1940,47 +2177,67 @@ public final class EventTapHotkeySource: @unchecked Sendable {
         }
 
         let now = Date()
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
 
-        if type == .keyDown,
-           event.getIntegerValueField(.keyboardEventKeycode) == Self.escapeKeyCode {
-            emit(machine.handle(.escapePressed))
-            return
-        }
-
-        if key.isModifierFlag, type == .flagsChanged, let mask = key.flagMask {
-            let isDown = event.flags.contains(mask)
-            guard isDown != wasKeyDown else { return }
-            wasKeyDown = isDown
-            emit(machine.handle(isDown ? .keyDown(at: now) : .keyUp(at: now)))
-            return
-        }
-
-        if !key.isModifierFlag, type == .keyDown,
-           event.getIntegerValueField(.keyboardEventKeycode) == key.keyCode {
+        if type == .keyDown {
+            if keyCode == Self.escapeKeyCode {
+                emit(machine.handle(.escapePressed))
+                return
+            }
+            // Any other key going down is a potential chord partner.
+            if !(key.kind == .plain && keyCode == key.keyCode) {
+                emit(machine.handle(.otherKeyDown(at: now)))
+                return
+            }
             emit(machine.handle(.keyDown(at: now)))
+            return
         }
+
+        guard key.kind == .modifier, type == .flagsChanged else { return }
+
+        let isDown = key.matches(flags: event.flags.rawValue)
+        guard isDown != wasKeyDown else { return }
+        wasKeyDown = isDown
+        emit(machine.handle(isDown ? .keyDown(at: now) : .keyUp(at: now)))
     }
 
     private func emit(_ action: HotkeyAction) {
-        guard action != .none else { return }
-        onAction(action)
+        switch action {
+        case .none:
+            return
+        case .armThreshold:
+            scheduleThreshold()
+        case .beginHold, .beginLatch, .commit, .cancel:
+            thresholdWorkItem?.cancel()
+            thresholdWorkItem = nil
+            onAction(action)
+        }
+    }
+
+    private func scheduleThreshold() {
+        thresholdWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.emit(self.machine.handle(.thresholdElapsed(at: Date())))
+        }
+        thresholdWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + holdThreshold, execute: item)
     }
 }
 ```
 
-- [ ] **Step 7: Run the whole suite**
+- [ ] **Step 11: Run the whole suite**
 
 Run: `swift test`
-Expected: PASS.
+Expected: PASS, with zero warnings in the output.
 
-- [ ] **Step 8: Commit**
+- [ ] **Step 12: Commit**
 
 ```bash
 git add Sources/HotkeyEngine Tests/HotkeyEngineTests
-git commit -m "feat: add hotkey state machine with hold, latch and cancel"
+git commit -m "feat: add hotkey engine with hold threshold and chord abandonment"
 ```
 
----
 
 ## Task 10: Vault dictation log
 
