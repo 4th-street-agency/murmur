@@ -614,9 +614,16 @@ Grant Accessibility to your terminal when prompted, then rerun. Press and hold e
 right `Cmd`, right `Option`, `F13`, `F5`. Record for each whether an event arrives at all,
 whether press and release are distinguishable, and the keycode.
 
-Right-hand modifiers are distinguished from left by keycode, not by flags: right Cmd is 54
-(left is 55), right Option is 61 (left is 58). Confirm this on your keyboard rather than
-trusting it.
+Right-hand modifiers are distinguished from left by keycode: right Cmd is 54 (left is 55),
+right Option is 61 (left is 58). Confirm this on your keyboard rather than trusting it.
+
+**Superseded in part by spike 002, 15 September 2026.** An earlier version of this paragraph
+said left and right were distinguished "by keycode, not by flags". That is wrong. The flags
+carry it too, in Apple's device-dependent modifier bits: left Ctrl `0x1`, right Ctrl `0x2000`,
+left Shift `0x2`, right Shift `0x4`, left Cmd `0x8`, right Cmd `0x10`, left Opt `0x20`,
+right Opt `0x40`. Observed directly: left Shift reports flags `131330`, which is
+`0x20000` (maskShift) + `0x100` (baseline) + `0x2` (`NX_DEVICELSHIFTKEYMASK`). Either channel
+identifies the side, and a binder can use both. See `docs/spikes/002-hotkey.md`.
 
 - [ ] **Step 3: Test whether fn can be swallowed**
 
