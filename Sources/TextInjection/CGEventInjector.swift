@@ -24,11 +24,9 @@ public struct CGEventInjector: TextInjector {
         guard !text.isEmpty else { return }
 
         let source = CGEventSource(stateID: .combinedSessionState)
-        let units = Array(text.utf16)
-        var index = 0
-        while index < units.count {
-            let end = min(index + chunkSize, units.count)
-            var buffer = Array(units[index..<end])
+        let batches = chunked(text)
+        for (index, batch) in batches.enumerated() {
+            var buffer = batch
             guard
                 let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                 let up   = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
@@ -39,9 +37,33 @@ public struct CGEventInjector: TextInjector {
             up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: &buffer)
             down.post(tap: .cgSessionEventTap)
             up.post(tap: .cgSessionEventTap)
-            index = end
-            if index < units.count { usleep(interChunkDelay) }
+            if index < batches.count - 1 { usleep(interChunkDelay) }
         }
+    }
+
+    /// Splits into batches of at most `chunkSize` UTF-16 units, never splitting a
+    /// grapheme cluster.
+    ///
+    /// Slicing raw UTF-16 at fixed offsets cuts emoji in half. A surrogate pair that
+    /// straddles a boundary arrives as two unpaired surrogates in separate key events
+    /// and the cursor receives replacement characters. Measured with `chunkSize` 20:
+    /// "aaaaaaaaaaaaaaaaaaa\u{1F389} done" was delivered as
+    /// "aaaaaaaaaaaaaaaaaaa\u{FFFD}\u{FFFD} done", corrupting at every alignment where the
+    /// emoji crossed a multiple of 20. A grapheme longer than `chunkSize` is sent whole
+    /// rather than split.
+    private func chunked(_ text: String) -> [[UniChar]] {
+        var batches: [[UniChar]] = []
+        var current: [UniChar] = []
+        for character in text {
+            let units = Array(String(character).utf16)
+            if !current.isEmpty && current.count + units.count > chunkSize {
+                batches.append(current)
+                current = []
+            }
+            current.append(contentsOf: units)
+        }
+        if !current.isEmpty { batches.append(current) }
+        return batches
     }
 
     /// Reads the live context. Kept separate from `inject` so the guard stays testable.

@@ -43,6 +43,16 @@ private func context(
     #expect(decision == .allow)
 }
 
+// Pins password-field over blocklist when secure input is false. Without this,
+// swapping those two branches would leave every other test passing.
+@Test func aPasswordFieldIsRefusedAsSuchEvenWhenTheAppIsAlsoBlocked() {
+    let decision = InjectionGuard.decide(
+        context(focusedRole: "AXSecureTextField", bundleID: "blocked.app",
+                blocklist: ["blocked.app"])
+    )
+    #expect(decision == .refuse(reason: "the focused field is a password field"))
+}
+
 @Test func secureInputTakesPrecedenceOverEveryOtherReason() {
     let decision = InjectionGuard.decide(
         context(secureInput: true, focusedRole: "AXSecureTextField",
