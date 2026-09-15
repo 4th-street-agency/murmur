@@ -2314,8 +2314,13 @@ public final class EventTapHotkeySource: @unchecked Sendable {
     }
 
     public func start() throws {
+        // `.keyUp` is needed for a plain-key binding: a modifier's release arrives as
+        // `.flagsChanged`, but F5's does not. Without it, a plain key could begin a take
+        // and never end one, so hold-and-commit would never fire for anything the
+        // onboarding binder captured that is not a modifier.
         let mask = (1 << CGEventType.flagsChanged.rawValue)
                  | (1 << CGEventType.keyDown.rawValue)
+                 | (1 << CGEventType.keyUp.rawValue)
 
         let created = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -2377,6 +2382,16 @@ public final class EventTapHotkeySource: @unchecked Sendable {
                 return
             }
             emit(machine.handle(.keyDown(at: now)))
+            return
+        }
+
+        if type == .keyUp {
+            // Only the bound plain key's release is interesting. A modifier's release
+            // arrives as `.flagsChanged` and is handled below; every other key's release
+            // is noise.
+            if key.kind == .plain, keyCode == key.keyCode {
+                emit(machine.handle(.keyUp(at: now)))
+            }
             return
         }
 
