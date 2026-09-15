@@ -31,4 +31,4 @@ targets:
         ENABLE_HARDENED_RUNTIME: NO
         SWIFT_VERSION: "6.0"
         MARKETING_VERSION: "0.1.0"
-        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_IDENTITY: "Murmur Dev"
