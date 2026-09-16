@@ -73,16 +73,26 @@ struct RefineryTests {
     }
 
     /// The guard must not fire on correct filler removal, which legitimately shortens text.
+    ///
+    /// The input needs enough fillers to clear the guard's threshold by a margin. An
+    /// earlier version used "Um uh yeah", which reduces 8 non-whitespace characters to 4:
+    /// the guard fires only when after * 2 < before, so 8 < 8 is false and the test passed
+    /// whether or not the filler stage was guarded.
     @Test func theGuardDoesNotFireOnCorrectFillerRemoval() {
-        let out = refinery(vocabulary: []).outcome(for: "Um uh yeah")
-        #expect(out.text == "Yeah")
+        let out = refinery(vocabulary: []).outcome(for: "um uh er ah yeah")
+        #expect(out.text == "yeah")
         #expect(out.guardTrips == 0)
     }
 
-    /// The guard must count non-whitespace characters, not total length: the tidy stage
-    /// alone can collapse padded whitespace by more than half without destroying anything.
+    /// Tidy collapses whitespace, so a guard counting total characters instead of
+    /// non-whitespace ones would read that as destruction and revert it.
+    ///
+    /// The padding has to be heavy enough to cross the threshold. An earlier version used
+    /// "a  b  c  d", a 10-to-7 reduction that trips nothing under either counting rule.
     @Test func theGuardDoesNotFireOnPaddedWhitespace() {
-        let out = refinery(vocabulary: []).outcome(for: "a  b  c  d")
+        let padded = "a" + String(repeating: " ", count: 20) + "b"
+        let out = refinery(vocabulary: []).outcome(for: padded)
+        #expect(out.text == "a b")
         #expect(out.guardTrips == 0)
     }
 
