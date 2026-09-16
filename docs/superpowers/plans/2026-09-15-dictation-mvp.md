@@ -2792,9 +2792,45 @@ import Testing
     #expect(PillState.listening.copyableText == nil)
 }
 
-@Test func errorStateExposesItsMessageForCopying() {
-    #expect(PillState.error(message: "secure input is enabled").copyableText
-            == "secure input is enabled")
+// The reason and the take are two different payloads. Spec 4.1 requires the pill to show
+// the reason while the copy button hands back the words, so a refused take can be pasted
+// by hand. A single field cannot express both.
+@Test func anErrorShowsTheReasonButCopiesTheWords() {
+    let state = PillState.error(message: "Password field. Copy to paste.",
+                                text: "On my way, there in ten.")
+    #expect(state.displayText == "Password field. Copy to paste.")
+    #expect(state.copyableText == "On my way, there in ten.")
+}
+
+@Test func anErrorWithNothingToRecoverOffersNoCopy() {
+    let state = PillState.error(message: "Could not start the microphone.", text: nil)
+    #expect(state.displayText == "Could not start the microphone.")
+    #expect(state.copyableText == nil)
+}
+
+@Test func transcribingShowsAWaveformButNoCaptureDotOrControls() {
+    #expect(PillState.transcribing.showsWaveform)
+    #expect(!PillState.transcribing.showsCaptureDot)
+    #expect(!PillState.transcribing.showsLatchControls)
+    #expect(PillState.transcribing.copyableText == nil)
+}
+
+@Test func theErrorStateShowsNoWaveformAndNoLatchControls() {
+    let state = PillState.error(message: "x", text: "y")
+    #expect(!state.showsWaveform)
+    #expect(!state.showsCaptureDot)
+    #expect(!state.showsLatchControls)
+}
+
+// Drives `.animation(value:)`. If same-case-different-payload compared equal, the pill
+// would not animate between two settled takes.
+@Test func statesOfTheSameCaseWithDifferentTextAreNotEqual() {
+    #expect(PillState.settled(text: "A") != PillState.settled(text: "B"))
+    #expect(PillState.error(message: "m", text: "A") != PillState.error(message: "m", text: "B"))
+}
+
+@Test func aZeroWidthBufferStillHasOneBar() {
+    #expect(WaveformBuffer(barCount: 0).bars.count == 1)
 }
 ```
 
@@ -2841,41 +2877,47 @@ public enum PillState: Sendable, Equatable {
     case latched
     case transcribing
     case settled(text: String)
-    case error(message: String)
+    /// `text` is the dictated words, kept so they can be copied out and pasted by hand
+    /// when the injector refused to type them. Nil only when there is nothing to recover.
+    case error(message: String, text: String?)
 
     public var showsWaveform: Bool {
         switch self {
         case .listening, .latched, .transcribing: return true
-        case .hidden, .settled, .error:           return false
+        default: return false
         }
     }
-
     public var showsCaptureDot: Bool {
+        switch self { case .listening, .latched: return true; default: return false }
+    }
+    public var showsLatchControls: Bool {
+        if case .latched = self { return true }; return false
+    }
+    /// What the pill renders. For an error that is the reason, not the words.
+    public var displayText: String? {
         switch self {
-        case .listening, .latched: return true
-        default:                   return false
+        case .settled(let t):   return t
+        case .error(let m, _):  return m
+        default: return nil
         }
     }
-
-    public var showsLatchControls: Bool {
-        if case .latched = self { return true }
-        return false
-    }
-
+    /// What the copy button puts on the clipboard. For an error that is the words,
+    /// so a refused take can still be pasted by hand.
     public var copyableText: String? {
         switch self {
-        case .settled(let text):    return text
-        case .error(let message):   return message
-        default:                    return nil
+        case .settled(let t):   return t
+        case .error(_, let t):  return t
+        default: return nil
         }
     }
+    public var isError: Bool { if case .error = self { return true }; return false }
 }
 ```
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `swift test --filter MurmurUITests`
-Expected: PASS, 10 tests.
+Expected: PASS, 15 tests.
 
 - [ ] **Step 5: Write the views**
 
@@ -2886,33 +2928,22 @@ import SwiftUI
 
 struct WaveformView: View {
     let bars: [Float]
-
     private let barWidth: CGFloat = 3
     private let barSpacing: CGFloat = 3
     private let minHeightFraction: CGFloat = 0.14
-
     var body: some View {
-        Canvas { context, size in
+        Canvas { ctx, size in
             let count = CGFloat(bars.count)
-            let totalWidth = count * barWidth + (count - 1) * barSpacing
-            var x = (size.width - totalWidth) / 2
-
+            let total = count * barWidth + (count - 1) * barSpacing
+            var x = (size.width - total) / 2
             for bar in bars {
-                let fraction = max(CGFloat(bar), minHeightFraction)
-                let height = size.height * fraction
-                let rect = CGRect(
-                    x: x, y: (size.height - height) / 2,
-                    width: barWidth, height: height
-                )
-                context.fill(
-                    Path(roundedRect: rect, cornerRadius: barWidth / 2),
-                    with: .color(.white)
-                )
+                let h = size.height * max(CGFloat(bar), minHeightFraction)
+                let r = CGRect(x: x, y: (size.height - h) / 2, width: barWidth, height: h)
+                ctx.fill(Path(roundedRect: r, cornerRadius: barWidth / 2), with: .color(.white))
                 x += barWidth + barSpacing
             }
         }
         .frame(width: 84, height: 22)
-        .animation(.linear(duration: 0.05), value: bars)
     }
 }
 ```
@@ -2925,6 +2956,17 @@ import SwiftUI
 public struct PillView: View {
     let state: PillState
     let bars: [Float]
+
+    // Geometry. The inset is derived, not chosen: a capsule's end cap is a semicircle of
+    // radius height/2, so a circular control is concentric with it only when inset by
+    // capsuleRadius - controlRadius. At 12pt the button centre sat 3pt inside the cap
+    // centre, which read as a larger gap at the corners than above and below.
+    private let height: CGFloat = 44
+    private let control: CGFloat = 26
+    private var capsuleRadius: CGFloat { height / 2 }
+    private var inset: CGFloat { capsuleRadius - control / 2 }
+    private let gap: CGFloat = 10
+
     let onCancel: () -> Void
     let onCommit: () -> Void
     let onCopy: (String) -> Void
@@ -2944,69 +2986,54 @@ public struct PillView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 10) {
-            leading
+        HStack(spacing: gap) {
+            leading.frame(width: control, height: control)
             content
-            trailing
+            if trailingExists { trailing.frame(width: control, height: control) }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 44)
-        .background(
-            Capsule().fill(Color(red: 0.06, green: 0.06, blue: 0.06))
-        )
-        .overlay(
-            Capsule().strokeBorder(Color(white: 0.16), lineWidth: 1)
-        )
-        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: state)
+        .padding(.horizontal, inset)
+        .frame(height: height)
+        .background(Capsule().fill(Color(red: 0.06, green: 0.06, blue: 0.06)))
+        .overlay(Capsule().strokeBorder(Color(white: 0.16), lineWidth: 1))
     }
+
+    private var trailingExists: Bool { state.showsLatchControls || state.copyableText != nil }
 
     @ViewBuilder private var leading: some View {
         if state.showsLatchControls {
-            circleButton(systemName: "xmark", background: Color(white: 0.23),
-                         foreground: .white, action: onCancel)
+            button("xmark", Color(white: 0.23), .white, action: onCancel)
         } else {
             Circle()
-                .fill(state.showsCaptureDot
-                      ? Color(red: 1.0, green: 0.23, blue: 0.19)
-                      : Color(white: 0.48))
+                .fill(state.showsCaptureDot ? Color(red: 1, green: 0.23, blue: 0.19)
+                                            : Color(white: 0.48))
                 .frame(width: 9, height: 9)
         }
     }
-
     @ViewBuilder private var content: some View {
         if state.showsWaveform {
-            WaveformView(bars: bars).transition(.opacity)
-        } else if let text = state.copyableText {
+            WaveformView(bars: bars)
+        } else if let text = state.displayText {
             Text(text)
                 .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(state.isError ? Color(white: 0.72) : .white)
                 .lineLimit(1)
-                .transition(.opacity)
         }
     }
-
     @ViewBuilder private var trailing: some View {
         if state.showsLatchControls {
-            circleButton(systemName: "checkmark", background: .white,
-                         foreground: .black, action: onCommit)
+            button("checkmark", .white, .black, action: onCommit)
         } else if let text = state.copyableText {
-            circleButton(systemName: "square.on.square", background: Color(white: 0.23),
-                         foreground: .white) { onCopy(text) }
+            button("square.on.square", Color(white: 0.23), .white) { onCopy(text) }
         }
     }
 
-    private func circleButton(
-        systemName: String,
-        background: Color,
-        foreground: Color,
-        action: @escaping () -> Void
+    private func button(
+        _ name: String, _ bg: Color, _ fg: Color, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             ZStack {
-                Circle().fill(background).frame(width: 26, height: 26)
-                Image(systemName: systemName)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(foreground)
+                Circle().fill(bg).frame(width: control, height: control)
+                Image(systemName: name).font(.system(size: 12, weight: .bold)).foregroundStyle(fg)
             }
         }
         .buttonStyle(.plain)
@@ -3073,7 +3100,13 @@ public final class PillPanel {
             ?? NSScreen.main
         guard let frame = screen?.visibleFrame else { return }
         panel.layoutIfNeeded()
-        let size = panel.contentView?.fittingSize ?? NSSize(width: 320, height: 44)
+        // A zero fittingSize is the real hazard, not a nil contentView. SwiftUI may not have
+        // laid out on the very first `show()`, and sizing the panel to zero makes it invisible
+        // with no error anywhere.
+        let measured = panel.contentView?.fittingSize ?? .zero
+        let size = (measured.width > 1 && measured.height > 1)
+            ? measured
+            : NSSize(width: 320, height: 44)
         panel.setContentSize(size)
         panel.setFrameOrigin(NSPoint(
             x: frame.midX - size.width / 2,
@@ -3520,7 +3553,13 @@ public final class DictationController {
         }
 
         try? await writer.append(take)
-        await settle(failureMessage.map { .error(message: $0) } ?? .settled(text: text))
+
+        // The pill carries the real words even on a security refusal, while the vault above
+        // carries the redaction. They differ on purpose: the clipboard is transient and
+        // user-initiated, so offering the take back for a manual paste is useful; a Markdown
+        // file that Obsidian indexes and Git tracks is neither.
+        await settle(failureMessage.map { .error(message: $0, text: text) }
+                     ?? .settled(text: text))
     }
 
     private func settle(_ state: PillState) async {
