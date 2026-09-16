@@ -50,13 +50,13 @@ private func take(text: String = "On my way.", app: String = "Messages") -> Dict
     #expect(entry.contains("not inserted"))
 }
 
-@Test func writerCreatesTheFileWithAHeaderOnFirstAppend() throws {
+@Test func writerCreatesTheFileWithAHeaderOnFirstAppend() async throws {
     let root = URL(fileURLWithPath: NSTemporaryDirectory())
         .appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
 
     let writer = VaultWriter(root: root)
-    try writer.append(take())
+    try await writer.append(take())
 
     let file = root.appendingPathComponent("dictation/2026-09-15.md")
     let contents = try String(contentsOf: file, encoding: .utf8)
@@ -64,14 +64,14 @@ private func take(text: String = "On my way.", app: String = "Messages") -> Dict
     #expect(contents.contains("On my way."))
 }
 
-@Test func secondAppendOnTheSameDayDoesNotRepeatTheHeader() throws {
+@Test func secondAppendOnTheSameDayDoesNotRepeatTheHeader() async throws {
     let root = URL(fileURLWithPath: NSTemporaryDirectory())
         .appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
 
     let writer = VaultWriter(root: root)
-    try writer.append(take(text: "On my way."))
-    try writer.append(take(text: "Ship it on Friday."))
+    try await writer.append(take(text: "On my way."))
+    try await writer.append(take(text: "Ship it on Friday."))
 
     let file = root.appendingPathComponent("dictation/2026-09-15.md")
     let contents = try String(contentsOf: file, encoding: .utf8)

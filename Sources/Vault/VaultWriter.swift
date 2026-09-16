@@ -1,7 +1,16 @@
 import Foundation
 import MurmurCore
 
-public struct VaultWriter: Sendable {
+/// Writes dictation takes into the vault.
+///
+/// An actor, not a struct. `append` checks whether the file exists and then writes,
+/// and those two steps must not interleave: two concurrent appends can both see "no
+/// file", both take the create path, and the second `.atomic` write then replaces the
+/// first entry and its header outright. That is silent data loss, not an error.
+/// Today's only caller is main-actor serialised, but the meeting notes in a later plan
+/// write into this same vault, so the serialisation belongs here rather than in a
+/// convention callers have to remember.
+public actor VaultWriter {
     public let root: URL
 
     public init(root: URL) {
