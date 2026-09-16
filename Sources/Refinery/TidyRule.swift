@@ -19,6 +19,10 @@ public enum TidyRule {
         // A space before punctuation is always wreckage from a removed word. Restricted to
         // punctuation that ends or separates a clause, so decimals like "1.50" survive:
         // the pattern requires whitespace before the mark, which "1.50" does not have.
+        //
+        // Known gap, left as is: this only strips whitespace *before* a mark, so a space
+        // between punctuation and a following newline (e.g. a snippet expansion ending in
+        // "Best, \nIsaac") is deliberately not tidied.
         result = result.replacingOccurrences(
             of: "[ \\t]+([,.;:!?])", with: "$1", options: .regularExpression
         )

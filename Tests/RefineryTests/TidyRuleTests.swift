@@ -15,6 +15,12 @@ struct TidyRuleTests {
         #expect(TidyRule.apply("  padded  ") == "padded")
     }
 
+    /// Blank lines at the very start or end are stripped along with plain spaces: a take
+    /// should never begin or end with an empty line.
+    @Test func itTrimsLeadingAndTrailingBlankLines() {
+        #expect(TidyRule.apply("\n\nHello\n\n") == "Hello")
+    }
+
     /// Newlines are content, not whitespace to collapse: a snippet expansion can contain
     /// them deliberately, such as a signature block.
     ///
@@ -36,5 +42,9 @@ struct TidyRuleTests {
 
     @Test func itDoesNotBreakDecimalsOrEllipses() {
         #expect(TidyRule.apply("costs 1.50 today") == "costs 1.50 today")
+        // The punctuation rule strips the space before the ellipsis's first "." like any
+        // other space-before-punctuation, joining the ellipsis to the preceding word. The
+        // three dots themselves are never separated or altered.
+        #expect(TidyRule.apply("wait ... then go") == "wait... then go")
     }
 }
