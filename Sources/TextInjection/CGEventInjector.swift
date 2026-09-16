@@ -18,8 +18,8 @@ public struct CGEventInjector: TextInjector {
     }
 
     public func inject(_ text: String, into context: InjectionContext) throws {
-        if case .refuse(let reason) = InjectionGuard.decide(context) {
-            throw MurmurError.injectionRefused(reason: reason)
+        if case .refuse(let refusal) = InjectionGuard.decide(context) {
+            throw MurmurError.injectionRefused(reason: refusal.message)
         }
         guard !text.isEmpty else { return }
 

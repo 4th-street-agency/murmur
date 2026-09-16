@@ -21,19 +21,19 @@ private func context(
 
 @Test func secureInputRefusesAndNamesTheCause() {
     let decision = InjectionGuard.decide(context(secureInput: true))
-    #expect(decision == .refuse(reason: "secure input is enabled"))
+    #expect(decision == .refuse(.secureInputEnabled))
 }
 
 @Test func secureTextFieldRoleIsRefused() {
     let decision = InjectionGuard.decide(context(focusedRole: "AXSecureTextField"))
-    #expect(decision == .refuse(reason: "the focused field is a password field"))
+    #expect(decision == .refuse(.passwordField))
 }
 
 @Test func blockedAppIsRefused() {
     let decision = InjectionGuard.decide(
         context(bundleID: "com.agilebits.onepassword7", blocklist: ["com.agilebits.onepassword7"])
     )
-    #expect(decision == .refuse(reason: "dictation is switched off for this app"))
+    #expect(decision == .refuse(.appBlocked))
 }
 
 @Test func anAppNotOnTheBlocklistIsAllowed() {
@@ -50,7 +50,7 @@ private func context(
         context(focusedRole: "AXSecureTextField", bundleID: "blocked.app",
                 blocklist: ["blocked.app"])
     )
-    #expect(decision == .refuse(reason: "the focused field is a password field"))
+    #expect(decision == .refuse(.passwordField))
 }
 
 @Test func secureInputTakesPrecedenceOverEveryOtherReason() {
@@ -58,5 +58,5 @@ private func context(
         context(secureInput: true, focusedRole: "AXSecureTextField",
                 bundleID: "blocked.app", blocklist: ["blocked.app"])
     )
-    #expect(decision == .refuse(reason: "secure input is enabled"))
+    #expect(decision == .refuse(.secureInputEnabled))
 }
