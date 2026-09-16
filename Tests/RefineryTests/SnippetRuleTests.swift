@@ -42,10 +42,14 @@ struct SnippetRuleTests {
         #expect(SnippetRule.apply("anything at all", snippets: bad) == "anything at all")
     }
 
-    /// Overlapping cues: the longer one must win, or "email" eats the tail of the longer cue.
+    /// Overlapping cues: the longer one must win, or the short cue consumes part of it.
+    ///
+    /// The short expansion deliberately does not contain the word "email". An earlier
+    /// version used "EMAIL", which the longer cue then still matched case-insensitively,
+    /// so the test passed even with the sort removed and pinned nothing.
     @Test func theLongerCueWins() {
         let overlapping = [
-            SnippetEntry(cue: "email", expansion: "EMAIL"),
+            SnippetEntry(cue: "email", expansion: "e-mail"),
             SnippetEntry(cue: "my work email", expansion: "isaac@4thstreetagency.com"),
         ]
         #expect(SnippetRule.apply("my work email", snippets: overlapping)

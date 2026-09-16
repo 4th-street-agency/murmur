@@ -17,8 +17,12 @@ struct TidyRuleTests {
 
     /// Newlines are content, not whitespace to collapse: a snippet expansion can contain
     /// them deliberately, such as a signature block.
+    ///
+    /// The blank line is the point. With a `\s{2,}` pattern the two newlines collapse into
+    /// a single space; only a pattern restricted to spaces and tabs leaves them alone.
     @Test func itPreservesNewlines() {
         #expect(TidyRule.apply("Best,\nIsaac") == "Best,\nIsaac")
+        #expect(TidyRule.apply("Best,\n\nIsaac") == "Best,\n\nIsaac")
     }
 
     @Test func itLeavesCleanTextAlone() {
