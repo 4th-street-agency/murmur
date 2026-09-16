@@ -52,7 +52,13 @@ public final class PillPanel {
             ?? NSScreen.main
         guard let frame = screen?.visibleFrame else { return }
         panel.layoutIfNeeded()
-        let size = panel.contentView?.fittingSize ?? NSSize(width: 320, height: 44)
+        // A zero fittingSize is the real hazard, not a nil contentView. SwiftUI may not have
+        // laid out on the very first `show()`, and sizing the panel to zero makes it invisible
+        // with no error anywhere.
+        let measured = panel.contentView?.fittingSize ?? .zero
+        let size = (measured.width > 1 && measured.height > 1)
+            ? measured
+            : NSSize(width: 320, height: 44)
         panel.setContentSize(size)
         panel.setFrameOrigin(NSPoint(
             x: frame.midX - size.width / 2,

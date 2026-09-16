@@ -3,6 +3,17 @@ import SwiftUI
 public struct PillView: View {
     let state: PillState
     let bars: [Float]
+
+    // Geometry. The inset is derived, not chosen: a capsule's end cap is a semicircle of
+    // radius height/2, so a circular control is concentric with it only when inset by
+    // capsuleRadius - controlRadius. At 12pt the button centre sat 3pt inside the cap
+    // centre, which read as a larger gap at the corners than above and below.
+    private let height: CGFloat = 44
+    private let control: CGFloat = 26
+    private var capsuleRadius: CGFloat { height / 2 }
+    private var inset: CGFloat { capsuleRadius - control / 2 }
+    private let gap: CGFloat = 10
+
     let onCancel: () -> Void
     let onCommit: () -> Void
     let onCopy: (String) -> Void
@@ -22,69 +33,54 @@ public struct PillView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 10) {
-            leading
+        HStack(spacing: gap) {
+            leading.frame(width: control, height: control)
             content
-            trailing
+            if trailingExists { trailing.frame(width: control, height: control) }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 44)
-        .background(
-            Capsule().fill(Color(red: 0.06, green: 0.06, blue: 0.06))
-        )
-        .overlay(
-            Capsule().strokeBorder(Color(white: 0.16), lineWidth: 1)
-        )
-        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: state)
+        .padding(.horizontal, inset)
+        .frame(height: height)
+        .background(Capsule().fill(Color(red: 0.06, green: 0.06, blue: 0.06)))
+        .overlay(Capsule().strokeBorder(Color(white: 0.16), lineWidth: 1))
     }
+
+    private var trailingExists: Bool { state.showsLatchControls || state.copyableText != nil }
 
     @ViewBuilder private var leading: some View {
         if state.showsLatchControls {
-            circleButton(systemName: "xmark", background: Color(white: 0.23),
-                         foreground: .white, action: onCancel)
+            button("xmark", Color(white: 0.23), .white, action: onCancel)
         } else {
             Circle()
-                .fill(state.showsCaptureDot
-                      ? Color(red: 1.0, green: 0.23, blue: 0.19)
-                      : Color(white: 0.48))
+                .fill(state.showsCaptureDot ? Color(red: 1, green: 0.23, blue: 0.19)
+                                            : Color(white: 0.48))
                 .frame(width: 9, height: 9)
         }
     }
-
     @ViewBuilder private var content: some View {
         if state.showsWaveform {
-            WaveformView(bars: bars).transition(.opacity)
-        } else if let text = state.copyableText {
+            WaveformView(bars: bars)
+        } else if let text = state.displayText {
             Text(text)
                 .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(state.isError ? Color(white: 0.72) : .white)
                 .lineLimit(1)
-                .transition(.opacity)
         }
     }
-
     @ViewBuilder private var trailing: some View {
         if state.showsLatchControls {
-            circleButton(systemName: "checkmark", background: .white,
-                         foreground: .black, action: onCommit)
+            button("checkmark", .white, .black, action: onCommit)
         } else if let text = state.copyableText {
-            circleButton(systemName: "square.on.square", background: Color(white: 0.23),
-                         foreground: .white) { onCopy(text) }
+            button("square.on.square", Color(white: 0.23), .white) { onCopy(text) }
         }
     }
 
-    private func circleButton(
-        systemName: String,
-        background: Color,
-        foreground: Color,
-        action: @escaping () -> Void
+    private func button(
+        _ name: String, _ bg: Color, _ fg: Color, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             ZStack {
-                Circle().fill(background).frame(width: 26, height: 26)
-                Image(systemName: systemName)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(foreground)
+                Circle().fill(bg).frame(width: control, height: control)
+                Image(systemName: name).font(.system(size: 12, weight: .bold)).foregroundStyle(fg)
             }
         }
         .buttonStyle(.plain)
