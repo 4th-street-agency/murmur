@@ -1,7 +1,7 @@
 # Refinery: design
 
-Plan 2. Cleans up a transcript between recognition and injection, and fixes the input path
-that is corrupting recognition in the first place.
+Plan 2. Cleans up a transcript between recognition and injection, and makes the input path
+that degrades recognition visible and selectable rather than silent.
 
 This supersedes §3.5 of the Murmur design spec. That section was written before there was a
 working pipeline to measure. Measurements taken on 2026-09-16 contradicted three of its
@@ -68,7 +68,7 @@ up but off by default.
 1. Remove fillers without damaging the sentence around them.
 2. Correct known terms deterministically, at negligible cost.
 3. Expand spoken cues into stored text.
-4. Stop recording through a degraded Bluetooth microphone.
+4. Make the input device selectable, and make it visible when it is degrading recognition.
 5. Give all of the above an editing surface.
 
 ### Non-goals
@@ -183,25 +183,42 @@ an expansion can itself contain terms that vocabulary then corrects.
 
 ## 5. Input device selection
 
-`InputDeviceSetting` has three cases:
+Murmur never silently overrides the system input. The user chose that device, and an app
+that quietly records from somewhere else is harder to trust than one that records badly.
+`InputDeviceSetting` therefore has two cases:
 
 | case | behaviour |
 |---|---|
-| `automatic` (default) | system default input, unless it is Bluetooth, in which case built-in |
-| `systemDefault` | whatever macOS selects, including Bluetooth |
-| `specific(uid)` | a named device, falling back to automatic when absent |
+| `systemDefault` (default) | whatever macOS selects, including Bluetooth |
+| `specific(uid)` | a named device, falling back to the system default when absent |
 
-`MicRecorder` sets the engine input device explicitly rather than inheriting the system
-default. Device identity is by UID, since CoreAudio device IDs are not stable across
-reconnects.
+`MicRecorder` sets the engine input device explicitly only in the `specific` case.
+Device identity is by UID, since CoreAudio device IDs are not stable across reconnects.
 
-### 5.1 Interaction with media pause
+### 5.1 Making the cost visible
 
-Plan 1 added a 1.5s delay before resuming media, to let a Bluetooth headset return to A2DP.
-Under `automatic` that switch no longer happens, because the headset's microphone is never
-opened. The delay becomes conditional: applied only when the take actually used a Bluetooth
-input. This makes music resume immediately in the common case, which is the behaviour the
-delay was compensating for.
+Since Murmur will record through a Bluetooth microphone when asked to, the quality cost
+from §1.3 has to be visible rather than silently absorbed. A take's input device and its
+sample rate are detectable at capture time: a 24kHz mono Bluetooth input is the degraded
+hands-free profile.
+
+Surfaced in two places, both passive:
+
+| surface | content |
+|---|---|
+| Menu | the current input device, flagged when it is in the degraded profile |
+| Settings, General | the same, with the reason and the option to pick another device |
+
+Deliberately **not** surfaced in the pill, and not per take. Plan 1 already established
+that informational messages in the pill read as nagging, and a warning the user cannot act
+on mid-sentence is worse than no warning.
+
+### 5.2 Interaction with media pause
+
+Plan 1 added a 1.5s delay before resuming media, to let a Bluetooth headset return to
+A2DP. That delay is only needed when the take actually opened a Bluetooth input, so it
+becomes conditional on the device used. A take recorded from a built-in or wired microphone
+resumes music immediately, because no profile switch happened.
 
 ## 6. Settings
 
@@ -252,7 +269,8 @@ redaction is applied at the point the take is constructed rather than at each fi
 | Latency | `refine()` under 5ms on a long input, so the speed promise is enforced by the suite |
 | Settings | round-trip encode and decode, atomic write, corrupt file falls back to defaults |
 | Migration | an existing UserDefaults value survives into the new store |
-| Input device | selection resolves correctly when the preferred device is absent |
+| Input device | selection resolves correctly when the preferred device is absent, and `systemDefault` never overrides the system choice |
+| Degraded input detection | a 24kHz mono Bluetooth input is flagged, a 48kHz built-in input is not |
 
 Every new test is mutation-tested, per the practice established in Plan 1.
 
@@ -262,14 +280,20 @@ Every new test is mutation-tested, per the practice established in Plan 1.
 |---|---|
 | A rule damages good text | no-regression guard, plus golden files per rule |
 | Filler list too aggressive | conservative default list, user-editable, ambiguous words excluded |
-| Built-in mic is worse than a good USB mic | `automatic` only overrides Bluetooth, never a wired or USB device |
+| User keeps dictating on Bluetooth and blames Murmur for the errors | the degraded profile is named in the menu and in Settings, so the cause is visible and one click from a fix |
 | Settings window grows past its budget | tabs are independent; Vocabulary and General are the minimum useful set |
 | ITN tempting to enable by default later | the regressions in §1.4 are recorded here as the reason it is off |
 
-## 10. Open question
+## 10. Decisions taken
 
-Whether `automatic` should be the default at all, or whether Murmur should record from
-Bluetooth when the user chose Bluetooth and simply warn. The evidence favours automatic:
-a dictation app that silently transcribes worse is a bad trade for respecting a system
-setting the user probably set for listening, not for speaking. Revisit if the built-in
-microphone proves worse in a real room.
+**Murmur records from the system input device, including Bluetooth.** The alternative was
+an `automatic` mode that silently switched to the built-in microphone whenever the system
+default was Bluetooth. Rejected: an app that quietly records from a different device than
+the one the user selected is harder to trust than one that records badly, and the quality
+cost is recoverable by choosing a device while a surprise is not. The cost from §1.3 is
+made visible instead, per §5.1.
+
+This means recognition on a Bluetooth microphone stays as measured in §1.3, and the
+Refinery's deterministic rules cannot repair it. That is an accepted consequence, not an
+oversight: the vocabulary rules fix known terms, and mis-hearings caused by a 24kHz mono
+input are fixed by changing input, which is now one click away in Settings.
