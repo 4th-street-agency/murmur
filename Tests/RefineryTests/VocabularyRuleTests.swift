@@ -51,4 +51,15 @@ struct VocabularyRuleTests {
         #expect(VocabularyRule.apply("ship murmur, today", vocabulary: vocabulary)
                 == "ship Murmur, today")
     }
+
+    /// An entry's replacement must never be re-matched by another entry. Applying entries
+    /// one at a time over a mutable string produced "xy Z" here, silently corrupting the
+    /// first entry's own output.
+    @Test func oneEntrysReplacementIsNeverRewrittenByAnother() {
+        let entries = [
+            VocabularyEntry(spoken: "ab", written: "xy z"),
+            VocabularyEntry(spoken: "z", written: "Z"),
+        ]
+        #expect(VocabularyRule.apply("ab", vocabulary: entries) == "xy z")
+    }
 }

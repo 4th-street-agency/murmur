@@ -55,4 +55,15 @@ struct SnippetRuleTests {
         #expect(SnippetRule.apply("my work email", snippets: overlapping)
                 == "isaac@4thstreetagency.com")
     }
+
+    /// An entry's expansion must never be re-matched by another entry. Applying entries
+    /// one at a time over a mutable string produced "xy Z" here, silently corrupting the
+    /// first entry's own output.
+    @Test func oneEntrysReplacementIsNeverRewrittenByAnother() {
+        let entries = [
+            SnippetEntry(cue: "ab", expansion: "xy z"),
+            SnippetEntry(cue: "z", expansion: "Z"),
+        ]
+        #expect(SnippetRule.apply("ab", snippets: entries) == "xy z")
+    }
 }
