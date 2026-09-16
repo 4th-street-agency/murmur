@@ -220,3 +220,29 @@ run was behavioral (fn is silent at the tap), not a probe-robustness issue.
 The one operational gotcha worth flagging for future readers is the keylogger caution
 above: the probe has no filtering, so a real run captures real typing, not just the
 keys under test.
+
+## Measured on hardware, 16 September 2026
+
+Step 9 of Task 9 was run by Isaac holding keys against a live `CGEventTap`. This converts
+three rows below from prediction to measurement.
+
+| Key | Keycode | Observed flags | Decomposition | Was |
+|---|---|---|---|---|
+| left Control | 59 | `262401` (`0x40101`) | `0x40000` + `0x100` + `0x1` | predicted, now **measured** |
+| left Shift | 56 | `131330` (`0x20102`) | `0x20000` + `0x100` + `0x2` | already measured, reconfirmed |
+| left Command | 55 | `1048840` (`0x100108`) | `0x100000` + `0x100` + `0x8` | documented constant, now **measured** |
+
+The left-Control prediction stated earlier in this document was exact. `HotkeyKey.leftControl`
+needed no correction.
+
+Two consequences worth keeping:
+
+- The device-bit model is now confirmed on real hardware for three different modifiers, not
+  extrapolated from one. It predicted both new observations correctly before either was taken.
+- `HotkeyKey.matches(flags:)` requires the class bit **and** the side bit. A wrong device bit
+  would let right Control fire a left Control binding. That mechanism is now verified rather
+  than assumed.
+
+Still unmeasured: right Control (`0x2000`), right Shift (`0x4`), right Command (`0x10`), and both
+Option bits (`0x20` / `0x40`). They come from Apple's documented constants and the model has now
+predicted correctly three times out of three, but they remain untested on this machine.
