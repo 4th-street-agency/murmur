@@ -57,35 +57,68 @@ public final class SystemMediaPauser: MediaPausing {
     private let sensor: any PlaybackSensing
     private let keys: any MediaKeySending
     private let isEnabled: @MainActor () -> Bool
+    private let resumeDelay: Duration
 
-    /// Whether this take sent a pause toggle that still owes a resume toggle.
+    /// Whether a pause toggle has been sent that still owes a resume toggle.
     private var owesResume = false
+
+    /// A resume that has been asked for but is waiting out `resumeDelay`.
+    private var resumeTask: Task<Void, Never>?
 
     public init(
         sensor: any PlaybackSensing = CoreAudioPlaybackSensor(),
         keys: any MediaKeySending = SystemMediaKeySender(),
+        resumeDelay: Duration = .milliseconds(1500),
         isEnabled: @escaping @MainActor () -> Bool
     ) {
         self.sensor = sensor
         self.keys = keys
+        self.resumeDelay = resumeDelay
         self.isEnabled = isEnabled
     }
 
     public func pauseForCapture() {
-        // Never toggle twice for one take: that would pause and immediately unpause, and
-        // leave the resume owing a toggle that puts music back on after the take.
+        // A take starting inside the resume delay cancels that resume rather than sending a
+        // second pause. The music is still paused and the debt is still owed, so toggling
+        // again here would unpause mid-take and leave the resume to pause it afterwards,
+        // which is the failure inverted.
+        resumeTask?.cancel()
+        resumeTask = nil
+
         guard !owesResume, isEnabled() else { return }
         guard !sensor.bundleIDsPlayingOutput().isEmpty else { return }
         owesResume = true
         keys.sendPlayPause()
     }
 
+    /// Put the music back, after giving the audio route time to recover.
+    ///
+    /// Releasing the microphone is not instant on a Bluetooth headset: macOS needs roughly
+    /// 1.5s to switch back from the hands-free profile to A2DP, measured on AirPods Pro.
+    /// Resuming at once means the first moment of music plays mono at half rate and sounds
+    /// thin, so the resume waits the route out and comes back clean.
     public func resumeAfterCapture() {
         // Deliberately not gated on `isEnabled`. Turning the setting off mid-take must not
         // strand paused music: the debt is owed by the toggle already sent, not by the
         // setting's current value.
+        guard owesResume, resumeTask == nil else { return }
+        resumeTask = Task { [weak self] in
+            try? await Task.sleep(for: self?.resumeDelay ?? .zero)
+            guard !Task.isCancelled else { return }
+            self?.finishResume()
+        }
+    }
+
+    private func finishResume() {
         guard owesResume else { return }
         owesResume = false
+        resumeTask = nil
         keys.sendPlayPause()
     }
+
+    /// The delay this pauser was built with.
+    var configuredResumeDelay: Duration { resumeDelay }
+
+    /// Test seam: wait for a scheduled resume to run, instead of sleeping in the test.
+    func awaitPendingResume() async { await resumeTask?.value }
 }

@@ -9,8 +9,11 @@ private struct StubSensor: PlaybackSensing {
 private final class SpyKeys: MediaKeySending, @unchecked Sendable {
     private let lock = NSLock()
     private var _count = 0
+    private var _lastSentAt: ContinuousClock.Instant?
     var count: Int { lock.withLock { _count } }
-    func sendPlayPause() { lock.withLock { _count += 1 } }
+    /// When the most recent toggle was sent, so a test can pin *when*, not just *whether*.
+    var lastSentAt: ContinuousClock.Instant? { lock.withLock { _lastSentAt } }
+    func sendPlayPause() { lock.withLock { _count += 1; _lastSentAt = .now } }
 }
 
 import Foundation
@@ -23,78 +26,144 @@ private final class Box<T>: @unchecked Sendable {
 
 @MainActor
 struct MediaPauserTests {
+    /// Built with no resume delay: the delay's own behaviour is tested separately, and
+    /// every other test is about which toggles are sent, not when.
     private func pauser(
-        playing: Set<String>, enabled: Bool = true
+        playing: Set<String>, enabled: Bool = true, delay: Duration = .zero
     ) -> (SystemMediaPauser, SpyKeys) {
         let keys = SpyKeys()
         return (SystemMediaPauser(
-            sensor: StubSensor(playing: playing), keys: keys, isEnabled: { enabled }
+            sensor: StubSensor(playing: playing), keys: keys, resumeDelay: delay,
+            isEnabled: { enabled }
         ), keys)
     }
 
-    @Test func itPausesAndResumesWhenSomethingIsPlaying() {
+    @Test func itPausesAndResumesWhenSomethingIsPlaying() async {
         let (pauser, keys) = pauser(playing: ["com.apple.Music"])
         pauser.pauseForCapture()
         #expect(keys.count == 1, "should have sent one pause toggle")
         pauser.resumeAfterCapture()
+        await pauser.awaitPendingResume()
         #expect(keys.count == 2, "should have sent the matching resume toggle")
     }
 
     /// The play/pause key is a toggle, so a spurious send would *start* music.
-    @Test func itSendsNothingAtAllWhenNothingIsPlaying() {
+    @Test func itSendsNothingAtAllWhenNothingIsPlaying() async {
         let (pauser, keys) = pauser(playing: [])
         pauser.pauseForCapture()
         pauser.resumeAfterCapture()
+        await pauser.awaitPendingResume()
         #expect(keys.count == 0, "a toggle with nothing playing would start music")
     }
 
-    @Test func itSendsNothingWhenTheSettingIsOff() {
+    @Test func itSendsNothingWhenTheSettingIsOff() async {
         let (pauser, keys) = pauser(playing: ["com.apple.Music"], enabled: false)
         pauser.pauseForCapture()
         pauser.resumeAfterCapture()
+        await pauser.awaitPendingResume()
         #expect(keys.count == 0)
     }
 
     /// The invariant the whole design rests on.
-    @Test func togglesAreAlwaysBalancedHoweverTheTakeUnfolds() {
+    @Test func togglesAreAlwaysBalancedHoweverTheTakeUnfolds() async {
         for playing in [Set<String>(), ["com.apple.Music"], ["", "com.spotify.client"]] {
             let (pauser, keys) = pauser(playing: playing)
             pauser.pauseForCapture()
             let afterPause = keys.count
             pauser.resumeAfterCapture()
+            await pauser.awaitPendingResume()
             #expect(keys.count == afterPause * 2,
                     "every pause toggle needs exactly one resume toggle (playing: \(playing))")
         }
     }
 
-    @Test func aSecondPauseInTheSameTakeDoesNotDoubleToggle() {
+    @Test func aSecondPauseInTheSameTakeDoesNotDoubleToggle() async {
         let (pauser, keys) = pauser(playing: ["com.apple.Music"])
         pauser.pauseForCapture()
         pauser.pauseForCapture()
         #expect(keys.count == 1, "a second pause would unpause what the first paused")
         pauser.resumeAfterCapture()
+        await pauser.awaitPendingResume()
         #expect(keys.count == 2)
     }
 
-    @Test func aResumeWithoutAPauseNeverSendsAnything() {
+    @Test func aResumeWithoutAPauseNeverSendsAnything() async {
         let (pauser, keys) = pauser(playing: ["com.apple.Music"])
         pauser.resumeAfterCapture()
         pauser.resumeAfterCapture()
+        await pauser.awaitPendingResume()
         #expect(keys.count == 0, "resuming what we never paused would start music")
     }
 
     /// Turning the setting off mid-take must not strand paused music.
-    @Test func itStillResumesIfTheSettingIsTurnedOffDuringTheTake() {
+    @Test func itStillResumesIfTheSettingIsTurnedOffDuringTheTake() async {
         let keys = SpyKeys()
         let enabled = Box(true)
         let pauser = SystemMediaPauser(
-            sensor: StubSensor(playing: ["com.apple.Music"]), keys: keys,
+            sensor: StubSensor(playing: ["com.apple.Music"]), keys: keys, resumeDelay: .zero,
             isEnabled: { enabled.value }
         )
         pauser.pauseForCapture()
         enabled.value = false
         pauser.resumeAfterCapture()
+        await pauser.awaitPendingResume()
         #expect(keys.count == 2, "music paused by Murmur must be put back regardless")
+    }
+
+    // MARK: - The resume delay
+
+    /// A Bluetooth headset needs about 1.5s to leave the hands-free profile, so resuming
+    /// at once plays the first moment of music thin.
+    ///
+    /// Measures elapsed time rather than ordering. An earlier version asserted only that
+    /// the count was still 1 on the line after `resumeAfterCapture()`, which passes with no
+    /// delay at all, because the work happens in a `Task` that cannot have run yet. Deleting
+    /// the sleep left that version green.
+    @Test func theResumeWaitsForTheAudioRouteToRecover() async {
+        let delay = Duration.milliseconds(400)
+        let (pauser, keys) = pauser(playing: ["com.apple.Music"], delay: delay)
+        pauser.pauseForCapture()
+
+        let askedAt = ContinuousClock.now
+        pauser.resumeAfterCapture()
+        await pauser.awaitPendingResume()
+
+        #expect(keys.count == 2, "the resume must still arrive after the delay")
+        let sentAt = try! #require(keys.lastSentAt)
+        let waited = askedAt.duration(to: sentAt)
+        #expect(waited >= delay - .milliseconds(50),
+                "resume was sent after \(waited), which is too soon to let the route recover")
+    }
+
+    /// The delay opens a window in which the next take can begin. Firing the pending
+    /// resume then would unpause in the middle of that take.
+    @Test func aTakeStartingInsideTheDelayKeepsTheMusicPaused() async {
+        let (pauser, keys) = pauser(playing: ["com.apple.Music"], delay: .milliseconds(400))
+        pauser.pauseForCapture()
+        pauser.resumeAfterCapture()
+        pauser.pauseForCapture()          // next take begins before the resume fires
+        #expect(keys.count == 1, "no second pause: the music is already paused")
+
+        try? await Task.sleep(for: .milliseconds(600))
+        #expect(keys.count == 1, "the cancelled resume must never fire")
+
+        pauser.resumeAfterCapture()
+        await pauser.awaitPendingResume()
+        #expect(keys.count == 2, "and the debt is still settled when that take ends")
+    }
+
+    /// Pins the measured constant, not an arbitrary one.
+    ///
+    /// 1.5s is what macOS took to switch AirPods Pro back from the hands-free profile to
+    /// A2DP (48kHz idle, 24kHz recording, 24kHz still 3s after the engine stopped, 48kHz
+    /// ~1.5s after it was released). Shrinking this reintroduces thin-sounding audio on the
+    /// first moment of resumed music, and nothing else in the suite would notice, because
+    /// every other test injects its own delay.
+    @Test func theDefaultDelayMatchesTheMeasuredRouteRecoveryTime() {
+        let pauser = SystemMediaPauser(
+            sensor: StubSensor(playing: []), keys: SpyKeys(), isEnabled: { true }
+        )
+        #expect(pauser.configuredResumeDelay >= .milliseconds(1500))
     }
 
     /// Runs against the live system, so it pins what must never appear rather than a
