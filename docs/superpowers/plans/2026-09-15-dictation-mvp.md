@@ -3546,7 +3546,7 @@ public final class DictationController {
             }
         } catch {
             captureStartedAt = nil
-            await settle(.error(message: "Could not start the microphone."))
+            await settle(.error(message: "Could not start the microphone.", text: nil))
         }
     }
 
@@ -3568,10 +3568,11 @@ public final class DictationController {
         do {
             transcription = try await transcriber.transcribe(samples)
         } catch let error as MurmurError {
-            await settle(.error(message: error.reason))
+            // Transcription failed, so there are no words to hand back.
+            await settle(.error(message: error.reason, text: nil))
             return
         } catch {
-            await settle(.error(message: error.localizedDescription))
+            await settle(.error(message: error.localizedDescription, text: nil))
             return
         }
 
