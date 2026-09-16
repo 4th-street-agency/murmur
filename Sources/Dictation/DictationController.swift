@@ -26,7 +26,7 @@ public final class DictationController {
     private let recorder: DictationRecording
     private let injector: TextInjector
     private let writer: DictationLogging
-    private let pill: PillPanel?
+    private let pill: (any PillPresenting)?
     private let contextProvider: @Sendable () -> InjectionContext
     private let appNameProvider: @Sendable () -> String
     private let settledDisplaySeconds: TimeInterval
@@ -39,7 +39,7 @@ public final class DictationController {
         recorder: DictationRecording,
         injector: TextInjector,
         writer: DictationLogging,
-        pill: PillPanel?,
+        pill: (any PillPresenting)?,
         contextProvider: @escaping @Sendable () -> InjectionContext,
         appNameProvider: @escaping @Sendable () -> String,
         settledDisplaySeconds: TimeInterval = 2.5
@@ -168,7 +168,9 @@ public final class DictationController {
         if let failureMessage {
             await settle(.error(message: failureMessage, text: text))
         } else if vaultFailed {
-            await settle(.error(message: "Typed, but not saved to your vault.", text: text))
+            // No text payload: the words reached the cursor, so there is nothing for the
+            // user to copy back. This pill is informational and auto-hides.
+            await settle(.error(message: "Typed, but not saved to your vault.", text: nil))
         } else {
             await settle(.settled(text: text))
         }
@@ -178,11 +180,15 @@ public final class DictationController {
         pill?.show(state)
         hideTask?.cancel()
 
-        // An error pill is not transient. When a take is refused at a password field the
-        // vault deliberately stores a redaction, so the pill holds the ONLY copy of the
-        // words. Hiding it after a couple of seconds would destroy the recovery path the
-        // redaction depends on. It stays until the next take replaces it.
-        guard !state.isError else {
+        // A pill persists exactly when it holds the only copy of the words.
+        //
+        // A take refused at a password field is stored in the vault as a redaction, so the
+        // pill is the only place those words still exist and hiding it would destroy them.
+        // An error that is merely informational — the words reached the cursor but the log
+        // write failed — carries no text and hides like anything else, because nothing is
+        // lost by dismissing it. Treating every error the same would leave a trivial disk
+        // hiccup nagging on screen as insistently as an unrecoverable one.
+        guard !(state.isError && state.copyableText != nil) else {
             hideTask = nil
             return
         }

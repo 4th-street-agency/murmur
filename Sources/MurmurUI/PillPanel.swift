@@ -1,8 +1,21 @@
 import AppKit
 import SwiftUI
 
+/// What the dictation controller needs from a pill.
+///
+/// A protocol rather than the concrete panel so the controller can be tested against a
+/// spy. Without this every test had to pass `pill: nil`, which left the entire pill
+/// surface unobserved, including the half of the privacy rule where a refused take's
+/// words survive only on screen.
 @MainActor
-public final class PillPanel {
+public protocol PillPresenting: AnyObject, Sendable {
+    func show(_ state: PillState)
+    func updateLevel(_ level: Float)
+    func hide()
+}
+
+@MainActor
+public final class PillPanel: PillPresenting {
     private let panel: NSPanel
     private let model = PillModel()
 

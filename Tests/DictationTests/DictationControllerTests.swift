@@ -31,6 +31,15 @@ private final class SpyRecorder: DictationRecording, @unchecked Sendable {
     func stop() async -> AudioSamples { stopCount += 1; return samplesToReturn }
 }
 
+@MainActor
+private final class SpyPill: PillPresenting {
+    var states: [PillState] = []
+    var levels: [Float] = []
+    func show(_ state: PillState) { states.append(state) }
+    func updateLevel(_ level: Float) { levels.append(level) }
+    func hide() { states.append(.hidden) }
+}
+
 private final class SpyWriter: DictationLogging, @unchecked Sendable {
     var written: [DictationTake] = []
     var errorToThrow: MurmurError?
@@ -194,11 +203,62 @@ private func makeController(
 }
 
 @MainActor
-@Test func anErrorPillIsNotHiddenAutomatically() async {
-    // The vault redacts a security-refused take precisely because the pill keeps it.
-    // Hiding the pill would leave no copy anywhere.
-    #expect(PillState.error(message: "Password field.", text: "hunter2").isError)
-    #expect(PillState.settled(text: "x").isError == false)
+@Test func aRefusedTakeStaysOnScreenBecauseThePillIsItsOnlyCopy() async {
+    let pill = SpyPill()
+    let injector = SpyInjector()
+    injector.errorToThrow = .injectionRefused(reason: "the focused field is a password field")
+    let controller = DictationController(
+        transcriber: FakeTranscriber(text: "my bank password is hunter2", confidence: 0.9),
+        recorder: SpyRecorder(),
+        injector: injector,
+        writer: SpyWriter(),
+        pill: pill,
+        contextProvider: { InjectionContext(
+            secureInputEnabled: false, focusedElementRole: "AXSecureTextField",
+            frontmostBundleID: "com.apple.Safari", blockedBundleIDs: []) },
+        appNameProvider: { "Safari" },
+        settledDisplaySeconds: 0.05
+    )
+
+    await controller.handle(.beginHold)
+    await controller.handle(.commit)
+    try? await Task.sleep(for: .milliseconds(200))   // well past the auto-hide window
+
+    // The words the vault deliberately redacted must still be on screen, and copyable.
+    let last = pill.states.last
+    #expect(last?.isError == true)
+    #expect(last?.copyableText == "my bank password is hunter2")
+    #expect(pill.states.contains(.hidden) == false)
+}
+
+@MainActor
+@Test func anInformationalErrorHidesLikeAnythingElse() async {
+    let pill = SpyPill()
+    let writer = SpyWriter()
+    writer.errorToThrow = .vaultUnavailable(reason: "disk full")
+    let controller = DictationController(
+        transcriber: FakeTranscriber(text: "On my way.", confidence: 0.9),
+        recorder: SpyRecorder(),
+        injector: SpyInjector(),
+        writer: writer,
+        pill: pill,
+        contextProvider: { InjectionContext(
+            secureInputEnabled: false, focusedElementRole: "AXTextArea",
+            frontmostBundleID: "com.apple.TextEdit", blockedBundleIDs: []) },
+        appNameProvider: { "TextEdit" },
+        settledDisplaySeconds: 0.05
+    )
+
+    await controller.handle(.beginHold)
+    await controller.handle(.commit)
+
+    // The words reached the cursor, so the pill offers nothing to copy back...
+    let reported = pill.states.first { $0.isError }
+    #expect(reported?.copyableText == nil)
+
+    // ...and it does not nag: a disk hiccup must not sit on screen like a lost take.
+    try? await Task.sleep(for: .milliseconds(200))
+    #expect(pill.states.last == .hidden)
 }
 
 @MainActor
@@ -227,16 +287,29 @@ private func makeController(
 }
 
 @MainActor
-@Test func aFailedVaultWriteIsReportedRatherThanSwallowed() async {
+@Test func thePillReceivesTheUnredactedWordsEvenWhenTheVaultDoesNot() async {
+    let pill = SpyPill()
     let writer = SpyWriter()
-    writer.errorToThrow = .vaultUnavailable(reason: "disk full")
-    let (controller, injector, _, _) = makeController(writer: writer)
+    let injector = SpyInjector()
+    injector.errorToThrow = .injectionRefused(reason: "the focused field is a password field")
+    let controller = DictationController(
+        transcriber: FakeTranscriber(text: "hunter2", confidence: 0.9),
+        recorder: SpyRecorder(),
+        injector: injector,
+        writer: writer,
+        pill: pill,
+        contextProvider: { InjectionContext(
+            secureInputEnabled: false, focusedElementRole: "AXSecureTextField",
+            frontmostBundleID: "com.apple.Safari", blockedBundleIDs: []) },
+        appNameProvider: { "Safari" }
+    )
 
     await controller.handle(.beginHold)
     await controller.handle(.commit)
 
-    // The words still reached the cursor; the user is told the log did not get them.
-    #expect(injector.injected == ["On my way."])
+    // Both halves of the privacy rule, in one place: redacted on disk, intact on screen.
+    #expect(writer.written.first?.text == "[redacted: refused in a password context]")
+    #expect(pill.states.last?.copyableText == "hunter2")
 }
 
 @MainActor
