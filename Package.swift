@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "HotkeyEngine", targets: ["HotkeyEngine"]),
         .library(name: "Vault", targets: ["Vault"]),
         .library(name: "MurmurUI", targets: ["MurmurUI"]),
+        .library(name: "MediaControl", targets: ["MediaControl"]),
         .library(name: "Dictation", targets: ["Dictation"]),
     ],
     dependencies: [
@@ -29,9 +30,10 @@ let package = Package(
         .target(name: "HotkeyEngine", dependencies: ["MurmurCore"]),
         .target(name: "Vault", dependencies: ["MurmurCore"]),
         .target(name: "MurmurUI", dependencies: ["MurmurCore"]),
+        .target(name: "MediaControl", dependencies: ["MurmurCore"]),
         .target(name: "Dictation", dependencies: [
             "MurmurCore", "SpeechCore", "AudioCapture",
-            "TextInjection", "HotkeyEngine", "Vault", "MurmurUI",
+            "TextInjection", "HotkeyEngine", "Vault", "MurmurUI", "MediaControl",
         ]),
         .testTarget(name: "MurmurCoreTests", dependencies: ["MurmurCore"]),
         .testTarget(name: "SpeechCoreTests", dependencies: ["SpeechCore"]),
@@ -40,6 +42,7 @@ let package = Package(
         .testTarget(name: "HotkeyEngineTests", dependencies: ["HotkeyEngine"]),
         .testTarget(name: "VaultTests", dependencies: ["Vault"]),
         .testTarget(name: "MurmurUITests", dependencies: ["MurmurUI"]),
+        .testTarget(name: "MediaControlTests", dependencies: ["MediaControl"]),
         .testTarget(name: "DictationTests", dependencies: ["Dictation"]),
     ]
 )

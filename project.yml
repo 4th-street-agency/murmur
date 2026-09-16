@@ -24,6 +24,8 @@ targets:
     dependencies:
       - package: MurmurKit
         product: Dictation
+      - package: MurmurKit
+        product: MediaControl
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.isaacwinters.murmur

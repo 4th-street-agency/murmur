@@ -2,6 +2,7 @@ import AppKit
 import AudioCapture
 import Dictation
 import HotkeyEngine
+import MediaControl
 import MurmurUI
 import SpeechCore
 import SwiftUI
@@ -35,6 +36,10 @@ private struct MenuContent: View {
         Button("Grant Accessibility…") {
             EventTapHotkeySource.requestAccessibilityPermission()
         }
+        Toggle("Pause media while dictating", isOn: Binding(
+            get: { delegate.pausesMedia },
+            set: { delegate.pausesMedia = $0 }
+        ))
         Button("Open vault folder") {
             NSWorkspace.shared.open(DictationSettings.defaultVaultRoot)
         }
@@ -54,6 +59,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// What the menu bar says about itself. A dictation app that silently does nothing is
     /// indistinguishable from a broken one, so the menu always states the real situation.
     @Published private(set) var status = "Starting…"
+
+    /// Pause whatever is playing for the duration of a take. Persisted, and read live by
+    /// the pauser, so flipping it mid-take still lets a resume that is already owed run.
+    @Published var pausesMedia: Bool {
+        didSet {
+            UserDefaults.standard.set(
+                pausesMedia, forKey: DictationSettings.pausesMediaDefaultsKey)
+        }
+    }
+
+    override init() {
+        let defaults = UserDefaults.standard
+        // `bool(forKey:)` cannot tell "off" from "never set", and this defaults to on.
+        pausesMedia = defaults.object(forKey: DictationSettings.pausesMediaDefaultsKey) as? Bool
+            ?? true
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         start()
@@ -86,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             injector: CGEventInjector(),
             writer: VaultWriter(root: settings.vaultRoot),
             pill: PillPanel(),
+            mediaPauser: SystemMediaPauser(isEnabled: { [weak self] in self?.pausesMedia ?? false }),
             contextProvider: { CGEventInjector.currentContext(blockedBundleIDs: blocked) },
             appNameProvider: {
                 NSWorkspace.shared.frontmostApplication?.localizedName ?? "Unknown"

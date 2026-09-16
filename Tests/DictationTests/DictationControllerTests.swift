@@ -4,6 +4,7 @@ import MurmurCore
 import SpeechCore
 import TextInjection
 import HotkeyEngine
+import MediaControl
 import MurmurUI
 @testable import Dictation
 
@@ -332,4 +333,96 @@ private func makeController(
     let (controller, _, recorder, _) = makeController()
     await controller.handle(.beginLatch)
     #expect(recorder.startCount == 1)
+}
+
+// MARK: - Pausing media for the duration of a take
+
+@MainActor
+private final class SpyPauser: MediaPausing {
+    private(set) var events: [String] = []
+    func pauseForCapture() { events.append("pause") }
+    func resumeAfterCapture() { events.append("resume") }
+
+    /// Media must never be left paused after a take, whichever way the take ended.
+    var isBalanced: Bool { events.count.isMultiple(of: 2) && events.last != "pause" }
+}
+
+@MainActor
+private func makePausingController(
+    transcriber: Transcriber = FakeTranscriber(text: "On my way.", confidence: 0.9),
+    injector: SpyInjector = SpyInjector(),
+    recorder: SpyRecorder = SpyRecorder(),
+    writer: SpyWriter = SpyWriter()
+) -> (DictationController, SpyPauser) {
+    let pauser = SpyPauser()
+    let controller = DictationController(
+        transcriber: transcriber,
+        recorder: recorder,
+        injector: injector,
+        writer: writer,
+        pill: nil,
+        mediaPauser: pauser,
+        contextProvider: { InjectionContext(
+            secureInputEnabled: false,
+            focusedElementRole: "AXTextArea",
+            frontmostBundleID: "com.apple.TextEdit",
+            blockedBundleIDs: []
+        ) },
+        appNameProvider: { "TextEdit" },
+        settledDisplaySeconds: 0.01,
+        recoverableDisplaySeconds: 0.01
+    )
+    return (controller, pauser)
+}
+
+@MainActor
+struct MediaPausingTests {
+    @Test func aNormalTakePausesThenResumes() async {
+        let (controller, pauser) = makePausingController()
+        await controller.handle(.beginHold)
+        await controller.handle(.commit)
+        #expect(pauser.events == ["pause", "resume"])
+    }
+
+    @Test func aCancelledTakePutsTheMusicBack() async {
+        let (controller, pauser) = makePausingController()
+        await controller.handle(.beginHold)
+        await controller.handle(.cancel)
+        #expect(pauser.events == ["pause", "resume"], "cancelling must not strand paused music")
+    }
+
+    @Test func aTakeWhoseMicrophoneFailsPutsTheMusicBack() async {
+        let recorder = SpyRecorder()
+        recorder.errorToThrow = .captureFailed(reason: "no microphone")
+        let (controller, pauser) = makePausingController(recorder: recorder)
+        await controller.handle(.beginHold)
+        #expect(pauser.events == ["pause", "resume"], "a failed start must not strand paused music")
+    }
+
+    @Test func aTakeThatFailsToTranscribePutsTheMusicBack() async {
+        let (controller, pauser) = makePausingController(
+            transcriber: FakeTranscriber(failure: .transcriptionFailed(reason: "nope"))
+        )
+        await controller.handle(.beginHold)
+        await controller.handle(.commit)
+        #expect(pauser.isBalanced, "events were \(pauser.events)")
+    }
+
+    @Test func aTakeThatIsRefusedPutsTheMusicBack() async {
+        let injector = SpyInjector()
+        injector.errorToThrow = MurmurError.injectionRefused(reason: "Secure input is enabled.")
+        let (controller, pauser) = makePausingController(injector: injector)
+        await controller.handle(.beginHold)
+        await controller.handle(.commit)
+        #expect(pauser.isBalanced, "events were \(pauser.events)")
+    }
+
+    @Test func musicResumesAsSoonAsRecordingStopsNotAfterTranscription() async {
+        let (controller, pauser) = makePausingController()
+        await controller.handle(.beginHold)
+        await controller.handle(.commit)
+        // Holding the pause through transcription, injection and the vault write would keep
+        // the user's music off for the whole round trip rather than just while they speak.
+        #expect(pauser.events.last == "resume")
+    }
 }

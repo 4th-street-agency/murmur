@@ -2,6 +2,7 @@ import AppKit
 import AudioCapture
 import Foundation
 import HotkeyEngine
+import MediaControl
 import MurmurCore
 import MurmurUI
 import SpeechCore
@@ -27,6 +28,7 @@ public final class DictationController {
     private let injector: TextInjector
     private let writer: DictationLogging
     private let pill: (any PillPresenting)?
+    private let mediaPauser: (any MediaPausing)?
     private let contextProvider: @Sendable () -> InjectionContext
     private let appNameProvider: @Sendable () -> String
     private let settledDisplaySeconds: TimeInterval
@@ -41,6 +43,7 @@ public final class DictationController {
         injector: TextInjector,
         writer: DictationLogging,
         pill: (any PillPresenting)?,
+        mediaPauser: (any MediaPausing)? = nil,
         contextProvider: @escaping @Sendable () -> InjectionContext,
         appNameProvider: @escaping @Sendable () -> String,
         settledDisplaySeconds: TimeInterval = 2.5,
@@ -51,6 +54,7 @@ public final class DictationController {
         self.injector = injector
         self.writer = writer
         self.pill = pill
+        self.mediaPauser = mediaPauser
         self.contextProvider = contextProvider
         self.appNameProvider = appNameProvider
         self.settledDisplaySeconds = settledDisplaySeconds
@@ -77,6 +81,10 @@ public final class DictationController {
         hideTask?.cancel()
         captureStartedAt = Date()
         pill?.show(state)
+        // Before the recorder opens the input, not after. Asking what is playing while our
+        // own capture is running invites the microphone into the answer, and the music
+        // should stop as the user starts speaking rather than a beat later.
+        mediaPauser?.pauseForCapture()
         do {
             let pill = self.pill
             try await recorder.start { level in
@@ -84,6 +92,7 @@ public final class DictationController {
             }
         } catch {
             captureStartedAt = nil
+            mediaPauser?.resumeAfterCapture()
             await settle(.error(message: "Could not start the microphone.", text: nil))
         }
     }
@@ -95,6 +104,7 @@ public final class DictationController {
         // otherwise see a take still in progress and be silently dropped.
         captureStartedAt = nil
         _ = await recorder.stop()
+        mediaPauser?.resumeAfterCapture()
         pill?.show(.hidden)
     }
 
@@ -103,6 +113,10 @@ public final class DictationController {
         captureStartedAt = nil
 
         let samples = await recorder.stop()
+        // Resumed here rather than at the end of the take: the user has stopped speaking,
+        // so there is no reason to hold their music through transcription, injection and
+        // the vault write. Every path below this line returns without touching it again.
+        mediaPauser?.resumeAfterCapture()
         pill?.show(.transcribing)
 
         let transcription: Transcription
