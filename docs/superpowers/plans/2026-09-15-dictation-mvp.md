@@ -3403,6 +3403,16 @@ private func makeController(
 }
 
 @MainActor
+@Test func armThresholdDoesNothingAtTheController() async {
+    let (controller, injector, recorder, writer) = makeController()
+    await controller.handle(.armThreshold)
+    #expect(recorder.startCount == 0)
+    #expect(recorder.stopCount == 0)
+    #expect(injector.injected.isEmpty)
+    #expect(writer.written.isEmpty)
+}
+
+@MainActor
 @Test func latchStartsCapturingJustLikeAHold() async {
     let (controller, _, recorder, _) = makeController()
     await controller.handle(.beginLatch)
@@ -3516,6 +3526,11 @@ public final class DictationController {
         case .commit:     await commitCapture()
         case .cancel:     await cancelCapture()
         case .none:       break
+        case .armThreshold:
+            // Handled inside EventTapHotkeySource, which schedules the threshold and never
+            // forwards this case. Listed so the switch stays exhaustive: if a later action is
+            // added and genuinely needs the controller, the compiler will say so here.
+            break
         }
     }
 
@@ -3623,7 +3638,7 @@ public final class DictationController {
 - [ ] **Step 5: Run the tests to verify they pass**
 
 Run: `swift test --filter DictationTests`
-Expected: PASS, 9 tests.
+Expected: PASS, 10 tests.
 
 - [ ] **Step 6: Run the whole suite**
 
