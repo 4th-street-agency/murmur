@@ -2944,6 +2944,9 @@ struct WaveformView: View {
             }
         }
         .frame(width: 84, height: 22)
+        // Smooths each new sample into place. Without it the bars snap between amplitudes
+        // 60 times a second and the waveform reads as noise rather than a voice.
+        .animation(.linear(duration: 0.05), value: bars)
     }
 }
 ```
@@ -2995,6 +2998,8 @@ public struct PillView: View {
         .frame(height: height)
         .background(Capsule().fill(Color(red: 0.06, green: 0.06, blue: 0.06)))
         .overlay(Capsule().strokeBorder(Color(white: 0.16), lineWidth: 1))
+        // The pill's width changes on every state change, and it morphs rather than jumping.
+        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: state)
     }
 
     private var trailingExists: Bool { state.showsLatchControls || state.copyableText != nil }
@@ -3010,13 +3015,17 @@ public struct PillView: View {
         }
     }
     @ViewBuilder private var content: some View {
+        // Cross-fade, not a cut. A frame captured from the reference recording shows the
+        // waveform and the text both at partial opacity mid-transition.
         if state.showsWaveform {
             WaveformView(bars: bars)
+                .transition(.opacity)
         } else if let text = state.displayText {
             Text(text)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(state.isError ? Color(white: 0.72) : .white)
                 .lineLimit(1)
+                .transition(.opacity)
         }
     }
     @ViewBuilder private var trailing: some View {
