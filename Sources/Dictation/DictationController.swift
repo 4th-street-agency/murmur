@@ -1,0 +1,166 @@
+import AppKit
+import AudioCapture
+import Foundation
+import HotkeyEngine
+import MurmurCore
+import MurmurUI
+import SpeechCore
+import TextInjection
+import Vault
+
+public protocol DictationRecording: Sendable {
+    func start(onLevel: @escaping @Sendable (Float) -> Void) async throws
+    func stop() async -> AudioSamples
+}
+
+public protocol DictationLogging: Sendable {
+    func append(_ take: DictationTake) async throws
+}
+
+extension MicRecorder: DictationRecording {}
+extension VaultWriter: DictationLogging {}
+
+@MainActor
+public final class DictationController {
+    private let transcriber: Transcriber
+    private let recorder: DictationRecording
+    private let injector: TextInjector
+    private let writer: DictationLogging
+    private let pill: PillPanel?
+    private let contextProvider: @Sendable () -> InjectionContext
+    private let appNameProvider: @Sendable () -> String
+    private let settledDisplaySeconds: TimeInterval
+
+    private var captureStartedAt: Date?
+    private var hideTask: Task<Void, Never>?
+
+    public init(
+        transcriber: Transcriber,
+        recorder: DictationRecording,
+        injector: TextInjector,
+        writer: DictationLogging,
+        pill: PillPanel?,
+        contextProvider: @escaping @Sendable () -> InjectionContext,
+        appNameProvider: @escaping @Sendable () -> String,
+        settledDisplaySeconds: TimeInterval = 2.5
+    ) {
+        self.transcriber = transcriber
+        self.recorder = recorder
+        self.injector = injector
+        self.writer = writer
+        self.pill = pill
+        self.contextProvider = contextProvider
+        self.appNameProvider = appNameProvider
+        self.settledDisplaySeconds = settledDisplaySeconds
+    }
+
+    public func handle(_ action: HotkeyAction) async {
+        switch action {
+        case .beginHold:  await beginCapture(state: .listening)
+        case .beginLatch: await beginCapture(state: .latched)
+        case .commit:     await commitCapture()
+        case .cancel:     await cancelCapture()
+        case .none:       break
+        case .armThreshold: break
+        }
+    }
+
+    private func beginCapture(state: PillState) async {
+        guard captureStartedAt == nil else { return }
+        hideTask?.cancel()
+        captureStartedAt = Date()
+        pill?.show(state)
+        do {
+            let pill = self.pill
+            try await recorder.start { level in
+                Task { @MainActor in pill?.updateLevel(level) }
+            }
+        } catch {
+            captureStartedAt = nil
+            await settle(.error(message: "Could not start the microphone.", text: nil))
+        }
+    }
+
+    private func cancelCapture() async {
+        guard captureStartedAt != nil else { return }
+        _ = await recorder.stop()
+        captureStartedAt = nil
+        pill?.show(.hidden)
+    }
+
+    private func commitCapture() async {
+        guard let startedAt = captureStartedAt else { return }
+        captureStartedAt = nil
+
+        let samples = await recorder.stop()
+        pill?.show(.transcribing)
+
+        let transcription: Transcription
+        do {
+            transcription = try await transcriber.transcribe(samples)
+        } catch let error as MurmurError {
+            await settle(.error(message: error.reason, text: nil))
+            return
+        } catch {
+            await settle(.error(message: error.localizedDescription, text: nil))
+            return
+        }
+
+        let text = transcription.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            pill?.show(.hidden)
+            return
+        }
+
+        let context = contextProvider()
+
+        // Words refused for a security reason must never reach the vault. Murmur
+        // declining to type into a password box and then writing the same words to a
+        // Markdown file that Obsidian indexes and Git tracks would defeat the guard
+        // entirely. Benign refusals keep their text, because recovering a sentence the
+        // injector could not deliver is the whole point of logging refused takes.
+        let refusal: InjectionRefusal?
+        if case .refuse(let r) = InjectionGuard.decide(context) { refusal = r } else { refusal = nil }
+        let loggedText = (refusal?.isSecurityContext == true)
+            ? "[redacted: refused in a password context]"
+            : text
+
+        var take = DictationTake(
+            startedAt: startedAt,
+            text: loggedText,
+            appName: appNameProvider(),
+            appBundleID: context.frontmostBundleID,
+            confidence: transcription.confidence
+        )
+
+        var failureMessage: String?
+        do {
+            try injector.inject(text, into: context)
+            take.wasInserted = true
+        } catch let error as MurmurError {
+            failureMessage = error.reason
+        } catch {
+            failureMessage = error.localizedDescription
+        }
+
+        try? await writer.append(take)
+
+        // The pill carries the real words even on a security refusal, while the vault above
+        // carries the redaction. They differ on purpose: the clipboard is transient and
+        // user-initiated, so offering the take back for a manual paste is useful; a Markdown
+        // file that Obsidian indexes and Git tracks is neither.
+        await settle(failureMessage.map { .error(message: $0, text: text) }
+                     ?? .settled(text: text))
+    }
+
+    private func settle(_ state: PillState) async {
+        pill?.show(state)
+        hideTask?.cancel()
+        let seconds = settledDisplaySeconds
+        hideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.pill?.show(.hidden)
+        }
+    }
+}
