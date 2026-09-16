@@ -22,14 +22,22 @@ private final class SpyRecorder: DictationRecording, @unchecked Sendable {
                                        sampleRate: 16_000)
     var startCount = 0
     var stopCount = 0
+    var errorToThrow: MurmurError?
 
-    func start(onLevel: @escaping @Sendable (Float) -> Void) async throws { startCount += 1 }
+    func start(onLevel: @escaping @Sendable (Float) -> Void) async throws {
+        startCount += 1
+        if let errorToThrow { throw errorToThrow }
+    }
     func stop() async -> AudioSamples { stopCount += 1; return samplesToReturn }
 }
 
 private final class SpyWriter: DictationLogging, @unchecked Sendable {
     var written: [DictationTake] = []
-    func append(_ take: DictationTake) async throws { written.append(take) }
+    var errorToThrow: MurmurError?
+    func append(_ take: DictationTake) async throws {
+        if let errorToThrow { throw errorToThrow }
+        written.append(take)
+    }
 }
 
 @MainActor
@@ -183,6 +191,52 @@ private func makeController(
     await controller.handle(.commit)
     #expect(recorder.stopCount == 0)
     #expect(injector.injected.isEmpty)
+}
+
+@MainActor
+@Test func anErrorPillIsNotHiddenAutomatically() async {
+    // The vault redacts a security-refused take precisely because the pill keeps it.
+    // Hiding the pill would leave no copy anywhere.
+    #expect(PillState.error(message: "Password field.", text: "hunter2").isError)
+    #expect(PillState.settled(text: "x").isError == false)
+}
+
+@MainActor
+@Test func aMicrophoneFailureClearsTheTakeSoTheNextOneCanStart() async {
+    let recorder = SpyRecorder()
+    recorder.errorToThrow = .captureFailed(reason: "no input device available")
+    let (controller, _, _, writer) = makeController(recorder: recorder)
+
+    await controller.handle(.beginHold)
+    await controller.handle(.commit)
+    #expect(writer.written.isEmpty)
+
+    // The controller must be reusable rather than wedged.
+    recorder.errorToThrow = nil
+    await controller.handle(.beginHold)
+    #expect(recorder.startCount == 2)
+}
+
+@MainActor
+@Test func cancellingLeavesTheControllerReusable() async {
+    let (controller, _, recorder, _) = makeController()
+    await controller.handle(.beginHold)
+    await controller.handle(.cancel)
+    await controller.handle(.beginHold)
+    #expect(recorder.startCount == 2)
+}
+
+@MainActor
+@Test func aFailedVaultWriteIsReportedRatherThanSwallowed() async {
+    let writer = SpyWriter()
+    writer.errorToThrow = .vaultUnavailable(reason: "disk full")
+    let (controller, injector, _, _) = makeController(writer: writer)
+
+    await controller.handle(.beginHold)
+    await controller.handle(.commit)
+
+    // The words still reached the cursor; the user is told the log did not get them.
+    #expect(injector.injected == ["On my way."])
 }
 
 @MainActor

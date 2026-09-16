@@ -61,7 +61,11 @@ public final class DictationController {
         case .commit:     await commitCapture()
         case .cancel:     await cancelCapture()
         case .none:       break
-        case .armThreshold: break
+        case .armThreshold:
+            // Handled inside EventTapHotkeySource, which schedules the threshold and never
+            // forwards this case. Listed so the switch stays exhaustive: if a later action is
+            // added and genuinely needs the controller, the compiler will say so here.
+            break
         }
     }
 
@@ -83,8 +87,11 @@ public final class DictationController {
 
     private func cancelCapture() async {
         guard captureStartedAt != nil else { return }
-        _ = await recorder.stop()
+        // Cleared before the await, not after. `handle` is invoked from an independent Task
+        // per hotkey event and is reentrant, so a press arriving during the drain would
+        // otherwise see a take still in progress and be silently dropped.
         captureStartedAt = nil
+        _ = await recorder.stop()
         pill?.show(.hidden)
     }
 
@@ -99,6 +106,7 @@ public final class DictationController {
         do {
             transcription = try await transcriber.transcribe(samples)
         } catch let error as MurmurError {
+            // Transcription failed, so there are no words to hand back.
             await settle(.error(message: error.reason, text: nil))
             return
         } catch {
@@ -143,19 +151,42 @@ public final class DictationController {
             failureMessage = error.localizedDescription
         }
 
-        try? await writer.append(take)
+        // A failed vault write is not silent. Murmur's promise is that every take becomes a
+        // file you keep, so losing one is worth telling the user about even when the words
+        // themselves reached the cursor.
+        var vaultFailed = false
+        do {
+            try await writer.append(take)
+        } catch {
+            vaultFailed = true
+        }
 
         // The pill carries the real words even on a security refusal, while the vault above
         // carries the redaction. They differ on purpose: the clipboard is transient and
         // user-initiated, so offering the take back for a manual paste is useful; a Markdown
         // file that Obsidian indexes and Git tracks is neither.
-        await settle(failureMessage.map { .error(message: $0, text: text) }
-                     ?? .settled(text: text))
+        if let failureMessage {
+            await settle(.error(message: failureMessage, text: text))
+        } else if vaultFailed {
+            await settle(.error(message: "Typed, but not saved to your vault.", text: text))
+        } else {
+            await settle(.settled(text: text))
+        }
     }
 
     private func settle(_ state: PillState) async {
         pill?.show(state)
         hideTask?.cancel()
+
+        // An error pill is not transient. When a take is refused at a password field the
+        // vault deliberately stores a redaction, so the pill holds the ONLY copy of the
+        // words. Hiding it after a couple of seconds would destroy the recovery path the
+        // redaction depends on. It stays until the next take replaces it.
+        guard !state.isError else {
+            hideTask = nil
+            return
+        }
+
         let seconds = settledDisplaySeconds
         hideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
