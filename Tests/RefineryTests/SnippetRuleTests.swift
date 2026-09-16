@@ -1,0 +1,54 @@
+import Testing
+@testable import Refinery
+
+struct SnippetRuleTests {
+    private let snippets = [
+        SnippetEntry(cue: "my work email", expansion: "isaac@4thstreetagency.com"),
+        SnippetEntry(cue: "sign off", expansion: "Best,\nIsaac"),
+    ]
+
+    @Test func itExpandsACueThatIsTheWholeTake() {
+        #expect(SnippetRule.apply("my work email", snippets: snippets)
+                == "isaac@4thstreetagency.com")
+    }
+
+    @Test func itExpandsACueInsideASentence() {
+        #expect(SnippetRule.apply("send it to my work email please", snippets: snippets)
+                == "send it to isaac@4thstreetagency.com please")
+    }
+
+    @Test func itIsCaseInsensitiveOnTheCue() {
+        #expect(SnippetRule.apply("My Work Email", snippets: snippets)
+                == "isaac@4thstreetagency.com")
+    }
+
+    /// A cue must be a complete phrase. Expanding inside a longer word would corrupt text
+    /// the user never meant as a cue.
+    @Test func itDoesNotExpandAPartialWordMatch() {
+        #expect(SnippetRule.apply("my work emails bounced", snippets: snippets)
+                == "my work emails bounced")
+    }
+
+    @Test func itExpandsMultilineText() {
+        #expect(SnippetRule.apply("sign off", snippets: snippets) == "Best,\nIsaac")
+    }
+
+    @Test func itDoesNothingWithNoSnippets() {
+        #expect(SnippetRule.apply("my work email", snippets: []) == "my work email")
+    }
+
+    @Test func itIgnoresAnEntryWithAnEmptyCue() {
+        let bad = [SnippetEntry(cue: "", expansion: "XXX")]
+        #expect(SnippetRule.apply("anything at all", snippets: bad) == "anything at all")
+    }
+
+    /// Overlapping cues: the longer one must win, or "email" eats the tail of the longer cue.
+    @Test func theLongerCueWins() {
+        let overlapping = [
+            SnippetEntry(cue: "email", expansion: "EMAIL"),
+            SnippetEntry(cue: "my work email", expansion: "isaac@4thstreetagency.com"),
+        ]
+        #expect(SnippetRule.apply("my work email", snippets: overlapping)
+                == "isaac@4thstreetagency.com")
+    }
+}
