@@ -47,4 +47,18 @@ struct FillerRuleTests {
     @Test func itHandlesAnEmptyInput() {
         #expect(FillerRule.apply("", fillers: fillers) == "")
     }
+
+    /// Whitespace belongs to the tidy rule, which runs later. A rule that reformats text
+    /// it was not asked to touch is doing two jobs, and this one silently collapsed double
+    /// spaces and trimmed the ends on every call.
+    @Test func itLeavesWhitespaceAloneWhenNoFillerMatched() {
+        #expect(FillerRule.apply("well  fine", fillers: fillers) == "well  fine")
+        #expect(FillerRule.apply(" hello ", fillers: fillers) == " hello ")
+    }
+
+    /// The fix above must not simply skip rebuilding altogether: when a filler is actually
+    /// removed, the words around it still need to be rejoined with single spaces.
+    @Test func itCollapsesIrregularWhitespaceWhenAFillerIsRemoved() {
+        #expect(FillerRule.apply("well  uh  fine", fillers: fillers) == "well fine")
+    }
 }

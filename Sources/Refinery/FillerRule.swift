@@ -17,13 +17,22 @@ public enum FillerRule {
         // takes its trailing comma with it and an ordinary word keeps its full stop.
         let words = text.split(separator: " ", omittingEmptySubsequences: true)
         var kept: [String] = []
+        var removedAny = false
         for word in words {
             let bare = word
                 .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
                 .lowercased()
-            if lowered.contains(bare) { continue }
+            if lowered.contains(bare) {
+                removedAny = true
+                continue
+            }
             kept.append(String(word))
         }
+
+        // Whitespace belongs to the tidy rule, which runs later. Rebuilding the string via
+        // split/join collapses irregular spacing as a side effect, so only do it when a
+        // filler actually matched; otherwise the input is returned exactly as given.
+        guard removedAny else { return text }
 
         // Never empty a take: a take that was only fillers is returned untouched, so the
         // user still sees what they said rather than nothing at all.
