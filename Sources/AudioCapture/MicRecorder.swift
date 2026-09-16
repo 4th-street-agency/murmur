@@ -28,7 +28,16 @@ public actor MicRecorder {
         case stopping
     }
 
-    private let engine = AVAudioEngine()
+    /// Built per take and released in `stop()`, never held across takes.
+    ///
+    /// `engine.stop()` halts IO but does not close the input device: reading `inputNode`
+    /// instantiates the HAL input unit, and that unit holds the device until the engine is
+    /// deallocated. On a Bluetooth headset macOS answers an open input by switching the
+    /// device out of A2DP into the hands-free profile, which drops output to mono at half
+    /// the rate and sounds tinny. Measured on AirPods Pro: 48kHz idle, 24kHz while
+    /// recording, still 24kHz three seconds after `removeTap` + `stop()`, and back to 48kHz
+    /// about 1.5s after the engine is released. So the release is the fix, not the stop.
+    private var engine: AVAudioEngine?
     private let converter = AudioConverter(sampleRate: Double(MicRecorder.targetSampleRate))
     private var captured: [Float] = []
     private var state: State = .idle
@@ -41,6 +50,12 @@ public actor MicRecorder {
 
     /// Buffers that failed conversion during the last take. Non-zero means audio was lost.
     public var droppedBufferCount: Int { droppedBuffers }
+
+    /// Whether an input device is still held open.
+    ///
+    /// Observable because "the mic was stopped" and "the mic was released" are different
+    /// states, and only the second one lets a Bluetooth headset return to full quality.
+    public var holdsInputDevice: Bool { engine != nil }
 
     /// `start()` calls that arrived while a previous take was still finalising.
     /// Expected to be zero in ordinary use; a non-zero value means takes are overlapping.
@@ -58,9 +73,12 @@ public actor MicRecorder {
         captured.removeAll(keepingCapacity: true)
         droppedBuffers = 0
 
+        let engine = AVAudioEngine()
+        self.engine = engine
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0 else {
+            self.engine = nil
             state = .idle
             throw MurmurError.captureFailed(reason: "no input device available")
         }
@@ -95,6 +113,7 @@ public actor MicRecorder {
             await drainTask?.value
             drainTask = nil
             self.continuation = nil
+            self.engine = nil
             state = .idle
             throw MurmurError.captureFailed(reason: error.localizedDescription)
         }
@@ -113,8 +132,8 @@ public actor MicRecorder {
         }
         state = .stopping
 
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
 
         // Close the stream and wait for every yielded buffer to be appended before
         // reading `captured`. Without this the final buffers land after the read: the
@@ -123,6 +142,10 @@ public actor MicRecorder {
         await drainTask?.value
         drainTask = nil
         continuation = nil
+
+        // Released only after the drain, and never merely stopped: holding this engine is
+        // what left the headset in its hands-free profile between takes.
+        engine = nil
 
         let samples = captured
         state = .idle
