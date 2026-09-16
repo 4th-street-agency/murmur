@@ -1498,7 +1498,7 @@ git commit -m "feat: add audio level metering and microphone recorder"
 
 **Interfaces:**
 - Consumes: `MurmurError` from Task 5.
-- Produces: `struct InjectionContext`, `enum InjectionDecision { case allow, refuse(reason: String) }`, `enum InjectionGuard { static func decide(_:) -> InjectionDecision }`, `protocol TextInjector { func inject(_ text: String, into: InjectionContext) throws }`, `struct CGEventInjector: TextInjector`. Used by Task 12.
+- Produces: `struct InjectionContext`, `enum InjectionRefusal { case secureInputEnabled, passwordField, appBlocked }` with `isSecurityContext` and `message`, `enum InjectionDecision { case allow, refuse(InjectionRefusal) }`, `enum InjectionGuard { static func decide(_:) -> InjectionDecision }`, `protocol TextInjector { func inject(_ text: String, into: InjectionContext) throws }`, `struct CGEventInjector: TextInjector`. Used by Task 12.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1526,19 +1526,19 @@ private func context(
 
 @Test func secureInputRefusesAndNamesTheCause() {
     let decision = InjectionGuard.decide(context(secureInput: true))
-    #expect(decision == .refuse(reason: "secure input is enabled"))
+    #expect(decision == .refuse(.secureInputEnabled))
 }
 
 @Test func secureTextFieldRoleIsRefused() {
     let decision = InjectionGuard.decide(context(focusedRole: "AXSecureTextField"))
-    #expect(decision == .refuse(reason: "the focused field is a password field"))
+    #expect(decision == .refuse(.passwordField))
 }
 
 @Test func blockedAppIsRefused() {
     let decision = InjectionGuard.decide(
         context(bundleID: "com.agilebits.onepassword7", blocklist: ["com.agilebits.onepassword7"])
     )
-    #expect(decision == .refuse(reason: "dictation is switched off for this app"))
+    #expect(decision == .refuse(.appBlocked))
 }
 
 @Test func anAppNotOnTheBlocklistIsAllowed() {
@@ -1555,7 +1555,7 @@ private func context(
         context(focusedRole: "AXSecureTextField", bundleID: "blocked.app",
                 blocklist: ["blocked.app"])
     )
-    #expect(decision == .refuse(reason: "the focused field is a password field"))
+    #expect(decision == .refuse(.passwordField))
 }
 
 @Test func secureInputTakesPrecedenceOverEveryOtherReason() {
@@ -1563,7 +1563,7 @@ private func context(
         context(secureInput: true, focusedRole: "AXSecureTextField",
                 bundleID: "blocked.app", blocklist: ["blocked.app"])
     )
-    #expect(decision == .refuse(reason: "secure input is enabled"))
+    #expect(decision == .refuse(.secureInputEnabled))
 }
 ```
 
@@ -1598,9 +1598,38 @@ public struct InjectionContext: Sendable, Equatable {
     }
 }
 
+/// Why an injection was refused.
+///
+/// Structured rather than a bare string because Task 12 must distinguish a refusal
+/// made for a *security* reason from a benign one: the dictated words are written to
+/// the vault for recovery, and words refused at a password prompt must never be.
+/// Matching on prose to make that decision would be one typo away from writing a
+/// password to disk.
+public enum InjectionRefusal: Sendable, Equatable {
+    case secureInputEnabled
+    case passwordField
+    case appBlocked
+
+    /// True when the refusal means the text must not be persisted anywhere.
+    public var isSecurityContext: Bool {
+        switch self {
+        case .secureInputEnabled, .passwordField: return true
+        case .appBlocked:                          return false
+        }
+    }
+
+    public var message: String {
+        switch self {
+        case .secureInputEnabled: return "secure input is enabled"
+        case .passwordField:      return "the focused field is a password field"
+        case .appBlocked:         return "dictation is switched off for this app"
+        }
+    }
+}
+
 public enum InjectionDecision: Sendable, Equatable {
     case allow
-    case refuse(reason: String)
+    case refuse(InjectionRefusal)
 }
 
 /// Decides whether text may be typed into the current context.
@@ -1608,13 +1637,13 @@ public enum InjectionDecision: Sendable, Equatable {
 public enum InjectionGuard {
     public static func decide(_ context: InjectionContext) -> InjectionDecision {
         if context.secureInputEnabled {
-            return .refuse(reason: "secure input is enabled")
+            return .refuse(.secureInputEnabled)
         }
         if context.focusedElementRole == "AXSecureTextField" {
-            return .refuse(reason: "the focused field is a password field")
+            return .refuse(.passwordField)
         }
         if context.blockedBundleIDs.contains(context.frontmostBundleID) {
-            return .refuse(reason: "dictation is switched off for this app")
+            return .refuse(.appBlocked)
         }
         return .allow
     }
@@ -1658,8 +1687,8 @@ public struct CGEventInjector: TextInjector {
     }
 
     public func inject(_ text: String, into context: InjectionContext) throws {
-        if case .refuse(let reason) = InjectionGuard.decide(context) {
-            throw MurmurError.injectionRefused(reason: reason)
+        if case .refuse(let refusal) = InjectionGuard.decide(context) {
+            throw MurmurError.injectionRefused(reason: refusal.message)
         }
         guard !text.isEmpty else { return }
 
@@ -2605,7 +2634,16 @@ public enum DictationLogFormatter {
 import Foundation
 import MurmurCore
 
-public struct VaultWriter: Sendable {
+/// Writes dictation takes into the vault.
+///
+/// An actor, not a struct. `append` checks whether the file exists and then writes,
+/// and those two steps must not interleave: two concurrent appends can both see "no
+/// file", both take the create path, and the second `.atomic` write then replaces the
+/// first entry and its header outright. That is silent data loss, not an error.
+/// Today's only caller is main-actor serialised, but the meeting notes in a later plan
+/// write into this same vault, so the serialisation belongs here rather than in a
+/// convention callers have to remember.
+public actor VaultWriter {
     public let root: URL
 
     public init(root: URL) {
@@ -3130,7 +3168,7 @@ private final class SpyRecorder: DictationRecording, @unchecked Sendable {
 
 private final class SpyWriter: DictationLogging, @unchecked Sendable {
     var written: [DictationTake] = []
-    func append(_ take: DictationTake) throws { written.append(take) }
+    func append(_ take: DictationTake) async throws { written.append(take) }
 }
 
 @MainActor
@@ -3195,6 +3233,61 @@ private func makeController(
     #expect(writer.written.count == 1)
     #expect(writer.written.first?.wasInserted == false)
     #expect(writer.written.first?.text == "On my way.")
+}
+
+@MainActor
+@Test func wordsRefusedAtAPasswordFieldAreNeverWrittenToTheVault() async {
+    let writer = SpyWriter()
+    let injector = SpyInjector()
+    injector.errorToThrow = .injectionRefused(reason: "the focused field is a password field")
+    let controller = DictationController(
+        transcriber: FakeTranscriber(text: "my bank password is hunter2", confidence: 0.9),
+        recorder: SpyRecorder(),
+        injector: injector,
+        writer: writer,
+        pill: nil,
+        contextProvider: { InjectionContext(
+            secureInputEnabled: false,
+            focusedElementRole: "AXSecureTextField",
+            frontmostBundleID: "com.apple.Safari",
+            blockedBundleIDs: []
+        ) },
+        appNameProvider: { "Safari" }
+    )
+
+    await controller.handle(.beginHold)
+    await controller.handle(.commit)
+
+    #expect(writer.written.count == 1)
+    #expect(writer.written.first?.wasInserted == false)
+    #expect(writer.written.first?.text == "[redacted: refused in a password context]")
+    #expect(writer.written.first?.text.contains("hunter2") == false)
+}
+
+@MainActor
+@Test func wordsRefusedForABlockedAppAreStillRecoverable() async {
+    let writer = SpyWriter()
+    let injector = SpyInjector()
+    injector.errorToThrow = .injectionRefused(reason: "dictation is switched off for this app")
+    let controller = DictationController(
+        transcriber: FakeTranscriber(text: "Ship it on Friday.", confidence: 0.9),
+        recorder: SpyRecorder(),
+        injector: injector,
+        writer: writer,
+        pill: nil,
+        contextProvider: { InjectionContext(
+            secureInputEnabled: false,
+            focusedElementRole: "AXTextArea",
+            frontmostBundleID: "blocked.app",
+            blockedBundleIDs: ["blocked.app"]
+        ) },
+        appNameProvider: { "Blocked" }
+    )
+
+    await controller.handle(.beginHold)
+    await controller.handle(.commit)
+
+    #expect(writer.written.first?.text == "Ship it on Friday.")
 }
 
 @MainActor
@@ -3298,7 +3391,7 @@ public protocol DictationRecording: Sendable {
 }
 
 public protocol DictationLogging: Sendable {
-    func append(_ take: DictationTake) throws
+    func append(_ take: DictationTake) async throws
 }
 
 extension MicRecorder: DictationRecording {}
@@ -3396,9 +3489,21 @@ public final class DictationController {
         }
 
         let context = contextProvider()
+
+        // Words refused for a security reason must never reach the vault. Murmur
+        // declining to type into a password box and then writing the same words to a
+        // Markdown file that Obsidian indexes and Git tracks would defeat the guard
+        // entirely. Benign refusals keep their text, because recovering a sentence the
+        // injector could not deliver is the whole point of logging refused takes.
+        let refusal: InjectionRefusal?
+        if case .refuse(let r) = InjectionGuard.decide(context) { refusal = r } else { refusal = nil }
+        let loggedText = (refusal?.isSecurityContext == true)
+            ? "[redacted: refused in a password context]"
+            : text
+
         var take = DictationTake(
             startedAt: startedAt,
-            text: text,
+            text: loggedText,
             appName: appNameProvider(),
             appBundleID: context.frontmostBundleID,
             confidence: transcription.confidence
@@ -3414,7 +3519,7 @@ public final class DictationController {
             failureMessage = error.localizedDescription
         }
 
-        try? writer.append(take)
+        try? await writer.append(take)
         await settle(failureMessage.map { .error(message: $0) } ?? .settled(text: text))
     }
 
@@ -3434,7 +3539,7 @@ public final class DictationController {
 - [ ] **Step 5: Run the tests to verify they pass**
 
 Run: `swift test --filter DictationTests`
-Expected: PASS, 7 tests.
+Expected: PASS, 9 tests.
 
 - [ ] **Step 6: Run the whole suite**
 
