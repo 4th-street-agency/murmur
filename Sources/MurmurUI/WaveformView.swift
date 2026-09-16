@@ -2,8 +2,9 @@ import SwiftUI
 
 struct WaveformView: View {
     let bars: [Float]
-    private let barWidth: CGFloat = 3
-    private let barSpacing: CGFloat = 3
+    let scale: CGFloat
+    private var barWidth: CGFloat { 3 * scale }
+    private var barSpacing: CGFloat { 3 * scale }
     private let minHeightFraction: CGFloat = 0.14
     var body: some View {
         Canvas { ctx, size in
@@ -17,7 +18,7 @@ struct WaveformView: View {
                 x += barWidth + barSpacing
             }
         }
-        .frame(width: 84, height: 22)
+        .frame(width: 84 * scale, height: 22 * scale)
         // Smooths each new sample into place. Without it the bars snap between amplitudes
         // 60 times a second and the waveform reads as noise rather than a voice.
         .animation(.linear(duration: 0.05), value: bars)

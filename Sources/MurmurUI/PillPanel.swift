@@ -18,6 +18,16 @@ public protocol PillPresenting: AnyObject, Sendable {
 public final class PillPanel: PillPresenting {
     private let panel: NSPanel
     private let model = PillModel()
+    private var resizeObserver: NSObjectProtocol?
+
+    /// The screen the current showing is anchored to, captured once per `show()`.
+    ///
+    /// Re-picking the screen on every recentre would let the pill jump to another display
+    /// mid-animation just because the pointer moved.
+    private var anchor: NSRect?
+
+    /// How far the pill floats above the bottom of the screen.
+    private let bottomInset: CGFloat = 24
 
     public init(barCount: Int = 8) {
         model.buffer = WaveformBuffer(barCount: barCount)
@@ -40,13 +50,29 @@ public final class PillPanel: PillPresenting {
         let hosting = NSHostingView(rootView: root)
         hosting.sizingOptions = [.preferredContentSize]
         panel.contentView = hosting
+
+        // The hosting view resizes the window to the pill's width on its own schedule, and
+        // keeps doing it while the width animates between states. Recentring on every
+        // resize is what keeps the pill on the screen's midline throughout, rather than
+        // only at the instant `show()` happened to measure.
+        resizeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResizeNotification, object: panel, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.recentre() }
+        }
+    }
+
+    // Isolated so it can touch the observer token, which is not `Sendable`.
+    isolated deinit {
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
     }
 
     public func show(_ state: PillState) {
         model.state = state
         guard state != .hidden else { hide(); return }
         if state == .listening || state == .latched { model.buffer.reset() }
-        reposition()
+        anchor = targetScreen()?.visibleFrame
+        recentre()
         panel.orderFrontRegardless()
     }
 
@@ -58,26 +84,40 @@ public final class PillPanel: PillPresenting {
         panel.orderOut(nil)
     }
 
-    /// Bottom centre of whichever screen holds the mouse, 80pt above the bottom edge.
-    private func reposition() {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
-            ?? NSScreen.main
-        guard let frame = screen?.visibleFrame else { return }
-        panel.layoutIfNeeded()
-        // A zero fittingSize is the real hazard, not a nil contentView. SwiftUI may not have
-        // laid out on the very first `show()`, and sizing the panel to zero makes it invisible
-        // with no error anywhere.
-        let measured = panel.contentView?.fittingSize ?? .zero
-        let size = (measured.width > 1 && measured.height > 1)
-            ? measured
-            : NSSize(width: 320, height: 44)
-        panel.setContentSize(size)
+    /// Bottom centre of the anchored screen, using the panel's own width.
+    ///
+    /// The width has to come from the panel's frame and nowhere else. `NSHostingView` with
+    /// `.preferredContentSize` owns the window's size and updates it asynchronously, so any
+    /// width computed here is stale before it is used. The previous version measured
+    /// `contentView.fittingSize`, which returns 0 for this view in every state (its
+    /// `intrinsicContentSize` is `noIntrinsicMetric`), so the guard against a zero
+    /// measurement fell through to a 320pt fallback on every single call while the window
+    /// itself really was pill-width. That mismatch is what put the pill ~108pt left of
+    /// centre. Centring on `panel.frame.width` is correct whether or not the hosting view
+    /// has resized the window yet, because the pill draws centred inside the window either
+    /// way.
+    private func recentre() {
+        guard let frame = anchor ?? targetScreen()?.visibleFrame else { return }
         panel.setFrameOrigin(NSPoint(
-            x: frame.midX - size.width / 2,
-            y: frame.minY + 80
+            x: (frame.midX - panel.frame.width / 2).rounded(),
+            y: frame.minY + bottomInset
         ))
     }
+
+    // Test seam. The centring bug was invisible to tests because nothing could observe
+    // where the panel actually landed after the hosting view resized it.
+    var testFrame: NSRect { panel.frame }
+    var testAnchor: NSRect? { anchor }
+    /// Drive the resize `NSHostingView` performs when it adopts the pill's real width.
+    func testResizeContent(toWidth width: CGFloat) {
+        panel.setContentSize(NSSize(width: width, height: 33))
+    }
+
+    private func targetScreen() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+    }
+
 }
 
 @MainActor

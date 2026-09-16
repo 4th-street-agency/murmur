@@ -217,18 +217,23 @@ private func makeController(
             secureInputEnabled: false, focusedElementRole: "AXSecureTextField",
             frontmostBundleID: "com.apple.Safari", blockedBundleIDs: []) },
         appNameProvider: { "Safari" },
-        settledDisplaySeconds: 0.05
+        settledDisplaySeconds: 0.05,
+        recoverableDisplaySeconds: 0.4
     )
 
     await controller.handle(.beginHold)
     await controller.handle(.commit)
-    try? await Task.sleep(for: .milliseconds(200))   // well past the auto-hide window
 
-    // The words the vault deliberately redacted must still be on screen, and copyable.
+    // Still there well past the ordinary window: these words exist nowhere else.
+    try? await Task.sleep(for: .milliseconds(200))
     let last = pill.states.last
     #expect(last?.isError == true)
     #expect(last?.copyableText == "my bank password is hunter2")
     #expect(pill.states.contains(.hidden) == false)
+
+    // ...but it does eventually go. An indefinite pill is its own problem.
+    try? await Task.sleep(for: .milliseconds(500))
+    #expect(pill.states.last == .hidden)
 }
 
 @MainActor

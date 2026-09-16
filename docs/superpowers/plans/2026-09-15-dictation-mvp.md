@@ -2928,8 +2928,9 @@ import SwiftUI
 
 struct WaveformView: View {
     let bars: [Float]
-    private let barWidth: CGFloat = 3
-    private let barSpacing: CGFloat = 3
+    let scale: CGFloat
+    private var barWidth: CGFloat { 3 * scale }
+    private var barSpacing: CGFloat { 3 * scale }
     private let minHeightFraction: CGFloat = 0.14
     var body: some View {
         Canvas { ctx, size in
@@ -2943,7 +2944,7 @@ struct WaveformView: View {
                 x += barWidth + barSpacing
             }
         }
-        .frame(width: 84, height: 22)
+        .frame(width: 84 * scale, height: 22 * scale)
         // Smooths each new sample into place. Without it the bars snap between amplitudes
         // 60 times a second and the waveform reads as noise rather than a voice.
         .animation(.linear(duration: 0.05), value: bars)
@@ -2964,12 +2965,19 @@ public struct PillView: View {
     // radius height/2, so a circular control is concentric with it only when inset by
     // capsuleRadius - controlRadius. At 12pt the button centre sat 3pt inside the cap
     // centre, which read as a larger gap at the corners than above and below.
-    private let height: CGFloat = 44
-    private let control: CGFloat = 26
+    /// Everything below is derived from this, so the concentric nesting survives a resize.
+    /// Hand-tuning the numbers individually is how the inset drifted off the cap centre
+    /// the first time.
+    private let scale: CGFloat = 0.75
+
+    private var height: CGFloat { 44 * scale }
+    private var control: CGFloat { 26 * scale }
     private var capsuleRadius: CGFloat { height / 2 }
     private var inset: CGFloat { capsuleRadius - control / 2 }
-    private let gap: CGFloat = 10
-    private let dotSize: CGFloat = 9
+    private var gap: CGFloat { 10 * scale }
+    private var dotSize: CGFloat { 9 * scale }
+    private var textSize: CGFloat { 15 * scale }
+    private var glyphSize: CGFloat { 12 * scale }
     /// How far the halo grows. Kept inside `control` so it never touches the pill edge.
     private let pulseScale: CGFloat = 2.4
     private let pulseOpacity: CGFloat = 0.45
@@ -3054,11 +3062,11 @@ public struct PillView: View {
         // Cross-fade, not a cut. A frame captured from the reference recording shows the
         // waveform and the text both at partial opacity mid-transition.
         if state.showsWaveform {
-            WaveformView(bars: bars)
+            WaveformView(bars: bars, scale: scale)
                 .transition(.opacity)
         } else if let text = state.displayText {
-            Text(text)
-                .font(.system(size: 15, weight: .medium))
+            Text(state.isError ? text : preview(of: text))
+                .font(.system(size: textSize, weight: .medium))
                 .foregroundStyle(state.isError ? Color(white: 0.72) : .white)
                 .lineLimit(1)
                 .transition(.opacity)
@@ -3072,13 +3080,24 @@ public struct PillView: View {
         }
     }
 
+    /// The first three words, then an ellipsis.
+    ///
+    /// The pill is a glance, not a document: it confirms that the right words were heard.
+    /// The copy button still carries the whole take, so nothing is lost by showing less.
+    /// Error messages are left whole, since a truncated reason is not a reason.
+    private func preview(of text: String) -> String {
+        let words = text.split(separator: " ", omittingEmptySubsequences: true)
+        guard words.count > 3 else { return text }
+        return words.prefix(3).joined(separator: " ") + "…"
+    }
+
     private func button(
         _ name: String, _ bg: Color, _ fg: Color, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             ZStack {
                 Circle().fill(bg).frame(width: control, height: control)
-                Image(systemName: name).font(.system(size: 12, weight: .bold)).foregroundStyle(fg)
+                Image(systemName: name).font(.system(size: glyphSize, weight: .bold)).foregroundStyle(fg)
             }
         }
         .buttonStyle(.plain)
@@ -3141,6 +3160,12 @@ public final class PillPanel: PillPresenting {
         if state == .listening || state == .latched { model.buffer.reset() }
         reposition()
         panel.orderFrontRegardless()
+
+        // The pill's width depends on its content, and SwiftUI has not laid the new state
+        // out yet at this point, so the measurement above is the PREVIOUS state's size.
+        // Without a second pass the pill keeps the old width and visibly sits off-centre
+        // when it switches from a waveform to text.
+        DispatchQueue.main.async { [weak self] in self?.reposition() }
     }
 
     public func updateLevel(_ level: Float) {
@@ -3168,7 +3193,7 @@ public final class PillPanel: PillPresenting {
         panel.setContentSize(size)
         panel.setFrameOrigin(NSPoint(
             x: frame.midX - size.width / 2,
-            y: frame.minY + 80
+            y: frame.minY + 24
         ))
     }
 }
@@ -3447,18 +3472,23 @@ private func makeController(
             secureInputEnabled: false, focusedElementRole: "AXSecureTextField",
             frontmostBundleID: "com.apple.Safari", blockedBundleIDs: []) },
         appNameProvider: { "Safari" },
-        settledDisplaySeconds: 0.05
+        settledDisplaySeconds: 0.05,
+        recoverableDisplaySeconds: 0.4
     )
 
     await controller.handle(.beginHold)
     await controller.handle(.commit)
-    try? await Task.sleep(for: .milliseconds(200))   // well past the auto-hide window
 
-    // The words the vault deliberately redacted must still be on screen, and copyable.
+    // Still there well past the ordinary window: these words exist nowhere else.
+    try? await Task.sleep(for: .milliseconds(200))
     let last = pill.states.last
     #expect(last?.isError == true)
     #expect(last?.copyableText == "my bank password is hunter2")
     #expect(pill.states.contains(.hidden) == false)
+
+    // ...but it does eventually go. An indefinite pill is its own problem.
+    try? await Task.sleep(for: .milliseconds(500))
+    #expect(pill.states.last == .hidden)
 }
 
 @MainActor
@@ -3578,6 +3608,12 @@ public struct DictationSettings: Sendable, Equatable {
     public var blockedBundleIDs: Set<String>
     public var vaultRoot: URL
     public var settledDisplaySeconds: TimeInterval
+    /// How long a pill stays when it holds the only copy of a take.
+    ///
+    /// Long enough to notice it and reach the copy button, short enough not to nag. An
+    /// earlier version never hid these at all, reasoning that the words existed nowhere
+    /// else. True, but it left the pill on screen indefinitely, which is its own problem.
+    public var recoverableDisplaySeconds: TimeInterval
 
     public static let defaultVaultRoot = FileManager.default
         .homeDirectoryForCurrentUser
@@ -3587,12 +3623,14 @@ public struct DictationSettings: Sendable, Equatable {
         key: HotkeyKey = .default,
         blockedBundleIDs: Set<String> = [],
         vaultRoot: URL = DictationSettings.defaultVaultRoot,
-        settledDisplaySeconds: TimeInterval = 2.5
+        settledDisplaySeconds: TimeInterval = 2.5,
+        recoverableDisplaySeconds: TimeInterval = 30
     ) {
         self.key = key
         self.blockedBundleIDs = blockedBundleIDs
         self.vaultRoot = vaultRoot
         self.settledDisplaySeconds = settledDisplaySeconds
+        self.recoverableDisplaySeconds = recoverableDisplaySeconds
     }
 }
 ```
@@ -3635,6 +3673,7 @@ public final class DictationController {
     private let contextProvider: @Sendable () -> InjectionContext
     private let appNameProvider: @Sendable () -> String
     private let settledDisplaySeconds: TimeInterval
+    private let recoverableDisplaySeconds: TimeInterval
 
     private var captureStartedAt: Date?
     private var hideTask: Task<Void, Never>?
@@ -3647,7 +3686,8 @@ public final class DictationController {
         pill: (any PillPresenting)?,
         contextProvider: @escaping @Sendable () -> InjectionContext,
         appNameProvider: @escaping @Sendable () -> String,
-        settledDisplaySeconds: TimeInterval = 2.5
+        settledDisplaySeconds: TimeInterval = 2.5,
+        recoverableDisplaySeconds: TimeInterval = 30
     ) {
         self.transcriber = transcriber
         self.recorder = recorder
@@ -3657,6 +3697,7 @@ public final class DictationController {
         self.contextProvider = contextProvider
         self.appNameProvider = appNameProvider
         self.settledDisplaySeconds = settledDisplaySeconds
+        self.recoverableDisplaySeconds = recoverableDisplaySeconds
     }
 
     public func handle(_ action: HotkeyAction) async {
@@ -3785,20 +3826,15 @@ public final class DictationController {
         pill?.show(state)
         hideTask?.cancel()
 
-        // A pill persists exactly when it holds the only copy of the words.
+        // How long a pill stays depends on whether it holds the only copy of the words.
         //
         // A take refused at a password field is stored in the vault as a redaction, so the
-        // pill is the only place those words still exist and hiding it would destroy them.
-        // An error that is merely informational — the words reached the cursor but the log
-        // write failed — carries no text and hides like anything else, because nothing is
-        // lost by dismissing it. Treating every error the same would leave a trivial disk
-        // hiccup nagging on screen as insistently as an unrecoverable one.
-        guard !(state.isError && state.copyableText != nil) else {
-            hideTask = nil
-            return
-        }
-
-        let seconds = settledDisplaySeconds
+        // pill is the only place those words still exist. It gets a long window, enough to
+        // notice and copy. An earlier version never hid these at all, which protected the
+        // words but left the pill sitting there indefinitely. Everything else, including an
+        // informational error whose words did reach the cursor, hides quickly.
+        let holdsOnlyCopy = state.isError && state.copyableText != nil
+        let seconds = holdsOnlyCopy ? recoverableDisplaySeconds : settledDisplaySeconds
         hideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
@@ -3839,18 +3875,33 @@ struct MurmurApp: App {
 
     var body: some Scene {
         MenuBarExtra("Murmur", systemImage: "waveform") {
-            Text(delegate.status)
-            Divider()
-            Button("Grant Accessibility…") {
-                EventTapHotkeySource.requestAccessibilityPermission()
-            }
-            Button("Open vault folder") {
-                NSWorkspace.shared.open(DictationSettings.defaultVaultRoot)
-            }
-            Divider()
-            Button("Quit") { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
+            MenuContent(delegate: delegate)
         }
+    }
+}
+
+/// The menu's contents, as a View holding the delegate with `@ObservedObject`.
+///
+/// Reading `delegate.status` directly inside the `MenuBarExtra` builder compiles and runs
+/// but does not re-render: the menu kept showing "Starting…" while dictation was working
+/// perfectly, which is precisely the "app lies about its own state" failure the status
+/// line exists to prevent. An explicit `@ObservedObject` in a child view establishes the
+/// subscription that the scene-level read does not.
+private struct MenuContent: View {
+    @ObservedObject var delegate: AppDelegate
+
+    var body: some View {
+        Text(delegate.status)
+        Divider()
+        Button("Grant Accessibility…") {
+            EventTapHotkeySource.requestAccessibilityPermission()
+        }
+        Button("Open vault folder") {
+            NSWorkspace.shared.open(DictationSettings.defaultVaultRoot)
+        }
+        Divider()
+        Button("Quit") { NSApplication.shared.terminate(nil) }
+            .keyboardShortcut("q")
     }
 }
 

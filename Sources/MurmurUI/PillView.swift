@@ -8,12 +8,19 @@ public struct PillView: View {
     // radius height/2, so a circular control is concentric with it only when inset by
     // capsuleRadius - controlRadius. At 12pt the button centre sat 3pt inside the cap
     // centre, which read as a larger gap at the corners than above and below.
-    private let height: CGFloat = 44
-    private let control: CGFloat = 26
+    /// Everything below is derived from this, so the concentric nesting survives a resize.
+    /// Hand-tuning the numbers individually is how the inset drifted off the cap centre
+    /// the first time.
+    private let scale: CGFloat = 0.75
+
+    private var height: CGFloat { 44 * scale }
+    private var control: CGFloat { 26 * scale }
     private var capsuleRadius: CGFloat { height / 2 }
     private var inset: CGFloat { capsuleRadius - control / 2 }
-    private let gap: CGFloat = 10
-    private let dotSize: CGFloat = 9
+    private var gap: CGFloat { 10 * scale }
+    private var dotSize: CGFloat { 9 * scale }
+    private var textSize: CGFloat { 15 * scale }
+    private var glyphSize: CGFloat { 12 * scale }
     /// How far the halo grows. Kept inside `control` so it never touches the pill edge.
     private let pulseScale: CGFloat = 2.4
     private let pulseOpacity: CGFloat = 0.45
@@ -98,11 +105,11 @@ public struct PillView: View {
         // Cross-fade, not a cut. A frame captured from the reference recording shows the
         // waveform and the text both at partial opacity mid-transition.
         if state.showsWaveform {
-            WaveformView(bars: bars)
+            WaveformView(bars: bars, scale: scale)
                 .transition(.opacity)
         } else if let text = state.displayText {
-            Text(text)
-                .font(.system(size: 15, weight: .medium))
+            Text(state.isError ? text : preview(of: text))
+                .font(.system(size: textSize, weight: .medium))
                 .foregroundStyle(state.isError ? Color(white: 0.72) : .white)
                 .lineLimit(1)
                 .transition(.opacity)
@@ -116,13 +123,24 @@ public struct PillView: View {
         }
     }
 
+    /// The first three words, then an ellipsis.
+    ///
+    /// The pill is a glance, not a document: it confirms that the right words were heard.
+    /// The copy button still carries the whole take, so nothing is lost by showing less.
+    /// Error messages are left whole, since a truncated reason is not a reason.
+    private func preview(of text: String) -> String {
+        let words = text.split(separator: " ", omittingEmptySubsequences: true)
+        guard words.count > 3 else { return text }
+        return words.prefix(3).joined(separator: " ") + "…"
+    }
+
     private func button(
         _ name: String, _ bg: Color, _ fg: Color, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             ZStack {
                 Circle().fill(bg).frame(width: control, height: control)
-                Image(systemName: name).font(.system(size: 12, weight: .bold)).foregroundStyle(fg)
+                Image(systemName: name).font(.system(size: glyphSize, weight: .bold)).foregroundStyle(fg)
             }
         }
         .buttonStyle(.plain)

@@ -14,18 +14,33 @@ struct MurmurApp: App {
 
     var body: some Scene {
         MenuBarExtra("Murmur", systemImage: "waveform") {
-            Text(delegate.status)
-            Divider()
-            Button("Grant Accessibility…") {
-                EventTapHotkeySource.requestAccessibilityPermission()
-            }
-            Button("Open vault folder") {
-                NSWorkspace.shared.open(DictationSettings.defaultVaultRoot)
-            }
-            Divider()
-            Button("Quit") { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
+            MenuContent(delegate: delegate)
         }
+    }
+}
+
+/// The menu's contents, as a View holding the delegate with `@ObservedObject`.
+///
+/// Reading `delegate.status` directly inside the `MenuBarExtra` builder compiles and runs
+/// but does not re-render: the menu kept showing "Starting…" while dictation was working
+/// perfectly, which is precisely the "app lies about its own state" failure the status
+/// line exists to prevent. An explicit `@ObservedObject` in a child view establishes the
+/// subscription that the scene-level read does not.
+private struct MenuContent: View {
+    @ObservedObject var delegate: AppDelegate
+
+    var body: some View {
+        Text(delegate.status)
+        Divider()
+        Button("Grant Accessibility…") {
+            EventTapHotkeySource.requestAccessibilityPermission()
+        }
+        Button("Open vault folder") {
+            NSWorkspace.shared.open(DictationSettings.defaultVaultRoot)
+        }
+        Divider()
+        Button("Quit") { NSApplication.shared.terminate(nil) }
+            .keyboardShortcut("q")
     }
 }
 

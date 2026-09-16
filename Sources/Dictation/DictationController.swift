@@ -30,6 +30,7 @@ public final class DictationController {
     private let contextProvider: @Sendable () -> InjectionContext
     private let appNameProvider: @Sendable () -> String
     private let settledDisplaySeconds: TimeInterval
+    private let recoverableDisplaySeconds: TimeInterval
 
     private var captureStartedAt: Date?
     private var hideTask: Task<Void, Never>?
@@ -42,7 +43,8 @@ public final class DictationController {
         pill: (any PillPresenting)?,
         contextProvider: @escaping @Sendable () -> InjectionContext,
         appNameProvider: @escaping @Sendable () -> String,
-        settledDisplaySeconds: TimeInterval = 2.5
+        settledDisplaySeconds: TimeInterval = 2.5,
+        recoverableDisplaySeconds: TimeInterval = 30
     ) {
         self.transcriber = transcriber
         self.recorder = recorder
@@ -52,6 +54,7 @@ public final class DictationController {
         self.contextProvider = contextProvider
         self.appNameProvider = appNameProvider
         self.settledDisplaySeconds = settledDisplaySeconds
+        self.recoverableDisplaySeconds = recoverableDisplaySeconds
     }
 
     public func handle(_ action: HotkeyAction) async {
@@ -180,20 +183,15 @@ public final class DictationController {
         pill?.show(state)
         hideTask?.cancel()
 
-        // A pill persists exactly when it holds the only copy of the words.
+        // How long a pill stays depends on whether it holds the only copy of the words.
         //
         // A take refused at a password field is stored in the vault as a redaction, so the
-        // pill is the only place those words still exist and hiding it would destroy them.
-        // An error that is merely informational — the words reached the cursor but the log
-        // write failed — carries no text and hides like anything else, because nothing is
-        // lost by dismissing it. Treating every error the same would leave a trivial disk
-        // hiccup nagging on screen as insistently as an unrecoverable one.
-        guard !(state.isError && state.copyableText != nil) else {
-            hideTask = nil
-            return
-        }
-
-        let seconds = settledDisplaySeconds
+        // pill is the only place those words still exist. It gets a long window, enough to
+        // notice and copy. An earlier version never hid these at all, which protected the
+        // words but left the pill sitting there indefinitely. Everything else, including an
+        // informational error whose words did reach the cursor, hides quickly.
+        let holdsOnlyCopy = state.isError && state.copyableText != nil
+        let seconds = holdsOnlyCopy ? recoverableDisplaySeconds : settledDisplaySeconds
         hideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
