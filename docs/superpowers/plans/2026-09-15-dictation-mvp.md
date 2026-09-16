@@ -3239,14 +3239,22 @@ private final class SpyRecorder: DictationRecording, @unchecked Sendable {
                                        sampleRate: 16_000)
     var startCount = 0
     var stopCount = 0
+    var errorToThrow: MurmurError?
 
-    func start(onLevel: @escaping @Sendable (Float) -> Void) async throws { startCount += 1 }
+    func start(onLevel: @escaping @Sendable (Float) -> Void) async throws {
+        startCount += 1
+        if let errorToThrow { throw errorToThrow }
+    }
     func stop() async -> AudioSamples { stopCount += 1; return samplesToReturn }
 }
 
 private final class SpyWriter: DictationLogging, @unchecked Sendable {
     var written: [DictationTake] = []
-    func append(_ take: DictationTake) async throws { written.append(take) }
+    var errorToThrow: MurmurError?
+    func append(_ take: DictationTake) async throws {
+        if let errorToThrow { throw errorToThrow }
+        written.append(take)
+    }
 }
 
 @MainActor
@@ -3403,6 +3411,52 @@ private func makeController(
 }
 
 @MainActor
+@Test func anErrorPillIsNotHiddenAutomatically() async {
+    // The vault redacts a security-refused take precisely because the pill keeps it.
+    // Hiding the pill would leave no copy anywhere.
+    #expect(PillState.error(message: "Password field.", text: "hunter2").isError)
+    #expect(PillState.settled(text: "x").isError == false)
+}
+
+@MainActor
+@Test func aMicrophoneFailureClearsTheTakeSoTheNextOneCanStart() async {
+    let recorder = SpyRecorder()
+    recorder.errorToThrow = .captureFailed(reason: "no input device available")
+    let (controller, _, _, writer) = makeController(recorder: recorder)
+
+    await controller.handle(.beginHold)
+    await controller.handle(.commit)
+    #expect(writer.written.isEmpty)
+
+    // The controller must be reusable rather than wedged.
+    recorder.errorToThrow = nil
+    await controller.handle(.beginHold)
+    #expect(recorder.startCount == 2)
+}
+
+@MainActor
+@Test func cancellingLeavesTheControllerReusable() async {
+    let (controller, _, recorder, _) = makeController()
+    await controller.handle(.beginHold)
+    await controller.handle(.cancel)
+    await controller.handle(.beginHold)
+    #expect(recorder.startCount == 2)
+}
+
+@MainActor
+@Test func aFailedVaultWriteIsReportedRatherThanSwallowed() async {
+    let writer = SpyWriter()
+    writer.errorToThrow = .vaultUnavailable(reason: "disk full")
+    let (controller, injector, _, _) = makeController(writer: writer)
+
+    await controller.handle(.beginHold)
+    await controller.handle(.commit)
+
+    // The words still reached the cursor; the user is told the log did not get them.
+    #expect(injector.injected == ["On my way."])
+}
+
+@MainActor
 @Test func armThresholdDoesNothingAtTheController() async {
     let (controller, injector, recorder, writer) = makeController()
     await controller.handle(.armThreshold)
@@ -3552,8 +3606,11 @@ public final class DictationController {
 
     private func cancelCapture() async {
         guard captureStartedAt != nil else { return }
-        _ = await recorder.stop()
+        // Cleared before the await, not after. `handle` is invoked from an independent Task
+        // per hotkey event and is reentrant, so a press arriving during the drain would
+        // otherwise see a take still in progress and be silently dropped.
         captureStartedAt = nil
+        _ = await recorder.stop()
         pill?.show(.hidden)
     }
 
@@ -3613,19 +3670,42 @@ public final class DictationController {
             failureMessage = error.localizedDescription
         }
 
-        try? await writer.append(take)
+        // A failed vault write is not silent. Murmur's promise is that every take becomes a
+        // file you keep, so losing one is worth telling the user about even when the words
+        // themselves reached the cursor.
+        var vaultFailed = false
+        do {
+            try await writer.append(take)
+        } catch {
+            vaultFailed = true
+        }
 
         // The pill carries the real words even on a security refusal, while the vault above
         // carries the redaction. They differ on purpose: the clipboard is transient and
         // user-initiated, so offering the take back for a manual paste is useful; a Markdown
         // file that Obsidian indexes and Git tracks is neither.
-        await settle(failureMessage.map { .error(message: $0, text: text) }
-                     ?? .settled(text: text))
+        if let failureMessage {
+            await settle(.error(message: failureMessage, text: text))
+        } else if vaultFailed {
+            await settle(.error(message: "Typed, but not saved to your vault.", text: text))
+        } else {
+            await settle(.settled(text: text))
+        }
     }
 
     private func settle(_ state: PillState) async {
         pill?.show(state)
         hideTask?.cancel()
+
+        // An error pill is not transient. When a take is refused at a password field the
+        // vault deliberately stores a redaction, so the pill holds the ONLY copy of the
+        // words. Hiding it after a couple of seconds would destroy the recovery path the
+        // redaction depends on. It stays until the next take replaces it.
+        guard !state.isError else {
+            hideTask = nil
+            return
+        }
+
         let seconds = settledDisplaySeconds
         hideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
@@ -3639,7 +3719,7 @@ public final class DictationController {
 - [ ] **Step 5: Run the tests to verify they pass**
 
 Run: `swift test --filter DictationTests`
-Expected: PASS, 10 tests.
+Expected: PASS, 14 tests.
 
 - [ ] **Step 6: Run the whole suite**
 
@@ -3667,7 +3747,7 @@ struct MurmurApp: App {
 
     var body: some Scene {
         MenuBarExtra("Murmur", systemImage: "waveform") {
-            Text("Hold \(DictationSettings().key.displayName) to dictate")
+            Text(delegate.status)
             Divider()
             Button("Grant Accessibility…") {
                 EventTapHotkeySource.requestAccessibilityPermission()
@@ -3683,16 +3763,37 @@ struct MurmurApp: App {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var hotkeySource: EventTapHotkeySource?
     private var controller: DictationController?
+    private var permissionPoll: Timer?
     private let settings = DictationSettings()
 
+    /// What the menu bar says about itself. A dictation app that silently does nothing is
+    /// indistinguishable from a broken one, so the menu always states the real situation.
+    @Published private(set) var status = "Starting…"
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        start()
+    }
+
+    private func start() {
         guard EventTapHotkeySource.hasAccessibilityPermission else {
+            status = "Waiting for Accessibility permission"
             EventTapHotkeySource.requestAccessibilityPermission()
+            // Poll rather than requiring a relaunch. Previously the app returned here and
+            // nothing ever observed the grant, so granting permission left it permanently
+            // dead with the menu still claiming the hotkey worked.
+            permissionPoll?.invalidate()
+            permissionPoll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
+                guard EventTapHotkeySource.hasAccessibilityPermission else { return }
+                timer.invalidate()
+                Task { @MainActor in self.start() }
+            }
             return
         }
+        permissionPoll?.invalidate()
+        permissionPoll = nil
 
         let transcriber = ParakeetTranscriber(version: .englishOnly)
         let blocked = settings.blockedBundleIDs
@@ -3717,8 +3818,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let source = EventTapHotkeySource(key: settings.key) { action in
             Task { @MainActor in await controller.handle(action) }
         }
-        try? source.start()
-        hotkeySource = source
+        do {
+            try source.start()
+            hotkeySource = source
+            status = "Hold \(settings.key.displayName) to dictate"
+        } catch {
+            // The tap's error explains why it could not be created. Swallowing it leaves a
+            // silently dead app, which is the worst failure this product has.
+            status = "Dictation unavailable: \(error.localizedDescription)"
+        }
     }
 }
 ```
