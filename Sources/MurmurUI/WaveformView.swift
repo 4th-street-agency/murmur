@@ -18,5 +18,8 @@ struct WaveformView: View {
             }
         }
         .frame(width: 84, height: 22)
+        // Smooths each new sample into place. Without it the bars snap between amplitudes
+        // 60 times a second and the waveform reads as noise rather than a voice.
+        .animation(.linear(duration: 0.05), value: bars)
     }
 }

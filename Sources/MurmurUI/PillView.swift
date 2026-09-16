@@ -13,6 +13,14 @@ public struct PillView: View {
     private var capsuleRadius: CGFloat { height / 2 }
     private var inset: CGFloat { capsuleRadius - control / 2 }
     private let gap: CGFloat = 10
+    private let dotSize: CGFloat = 9
+    /// How far the halo grows. Kept inside `control` so it never touches the pill edge.
+    private let pulseScale: CGFloat = 2.4
+    private let pulseOpacity: CGFloat = 0.45
+
+    /// Drives the capture dot's pulse. Set once when capture starts and left alone;
+    /// `repeatForever` does the rest.
+    @State private var pulsing = false
 
     let onCancel: () -> Void
     let onCommit: () -> Void
@@ -42,6 +50,8 @@ public struct PillView: View {
         .frame(height: height)
         .background(Capsule().fill(Color(red: 0.06, green: 0.06, blue: 0.06)))
         .overlay(Capsule().strokeBorder(Color(white: 0.16), lineWidth: 1))
+        // The pill's width changes on every state change, and it morphs rather than jumping.
+        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: state)
     }
 
     private var trailingExists: Bool { state.showsLatchControls || state.copyableText != nil }
@@ -50,20 +60,52 @@ public struct PillView: View {
         if state.showsLatchControls {
             button("xmark", Color(white: 0.23), .white, action: onCancel)
         } else {
-            Circle()
-                .fill(state.showsCaptureDot ? Color(red: 1, green: 0.23, blue: 0.19)
-                                            : Color(white: 0.48))
-                .frame(width: 9, height: 9)
+            statusDot
         }
     }
+
+    /// The status dot, and while capturing, a halo growing out of it.
+    ///
+    /// The halo is a second circle in the same red at low opacity that scales up and fades
+    /// as it goes, so the pill reads as live at a glance without anything moving in the
+    /// pill's own layout. It sits behind the dot in a fixed-size frame, so the growing
+    /// circle never changes the pill's width.
+    @ViewBuilder private var statusDot: some View {
+        let capturing = state.showsCaptureDot
+        let red = Color(red: 1, green: 0.23, blue: 0.19)
+
+        ZStack {
+            if capturing {
+                Circle()
+                    .fill(red)
+                    .frame(width: dotSize, height: dotSize)
+                    .scaleEffect(pulsing ? pulseScale : 1)
+                    .opacity(pulsing ? 0 : pulseOpacity)
+                    .animation(
+                        .easeOut(duration: 1.4).repeatForever(autoreverses: false),
+                        value: pulsing
+                    )
+            }
+            Circle()
+                .fill(capturing ? red : Color(white: 0.48))
+                .frame(width: dotSize, height: dotSize)
+        }
+        .frame(width: control, height: control)
+        .onAppear { pulsing = capturing }
+        .onChange(of: capturing) { _, now in pulsing = now }
+    }
     @ViewBuilder private var content: some View {
+        // Cross-fade, not a cut. A frame captured from the reference recording shows the
+        // waveform and the text both at partial opacity mid-transition.
         if state.showsWaveform {
             WaveformView(bars: bars)
+                .transition(.opacity)
         } else if let text = state.displayText {
             Text(text)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(state.isError ? Color(white: 0.72) : .white)
                 .lineLimit(1)
+                .transition(.opacity)
         }
     }
     @ViewBuilder private var trailing: some View {
