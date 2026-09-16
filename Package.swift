@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "HotkeyEngine", targets: ["HotkeyEngine"]),
         .library(name: "Vault", targets: ["Vault"]),
         .library(name: "MurmurUI", targets: ["MurmurUI"]),
+        .library(name: "Refinery", targets: ["Refinery"]),
         .library(name: "MediaControl", targets: ["MediaControl"]),
         .library(name: "Dictation", targets: ["Dictation"]),
     ],
@@ -31,6 +32,7 @@ let package = Package(
         .target(name: "Vault", dependencies: ["MurmurCore"]),
         .target(name: "MurmurUI", dependencies: ["MurmurCore"]),
         .target(name: "MediaControl", dependencies: ["MurmurCore"]),
+        .target(name: "Refinery", dependencies: ["MurmurCore"]),
         .target(name: "Dictation", dependencies: [
             "MurmurCore", "SpeechCore", "AudioCapture",
             "TextInjection", "HotkeyEngine", "Vault", "MurmurUI", "MediaControl",
@@ -43,6 +45,7 @@ let package = Package(
         .testTarget(name: "VaultTests", dependencies: ["Vault"]),
         .testTarget(name: "MurmurUITests", dependencies: ["MurmurUI"]),
         .testTarget(name: "MediaControlTests", dependencies: ["MediaControl"]),
+        .testTarget(name: "RefineryTests", dependencies: ["Refinery"]),
         .testTarget(name: "DictationTests", dependencies: ["Dictation"]),
     ]
 )
