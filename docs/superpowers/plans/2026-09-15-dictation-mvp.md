@@ -3094,8 +3094,21 @@ public struct PillView: View {
 import AppKit
 import SwiftUI
 
+/// What the dictation controller needs from a pill.
+///
+/// A protocol rather than the concrete panel so the controller can be tested against a
+/// spy. Without this every test had to pass `pill: nil`, which left the entire pill
+/// surface unobserved, including the half of the privacy rule where a refused take's
+/// words survive only on screen.
 @MainActor
-public final class PillPanel {
+public protocol PillPresenting: AnyObject, Sendable {
+    func show(_ state: PillState)
+    func updateLevel(_ level: Float)
+    func hide()
+}
+
+@MainActor
+public final class PillPanel: PillPresenting {
     private let panel: NSPanel
     private let model = PillModel()
 
@@ -3246,6 +3259,15 @@ private final class SpyRecorder: DictationRecording, @unchecked Sendable {
         if let errorToThrow { throw errorToThrow }
     }
     func stop() async -> AudioSamples { stopCount += 1; return samplesToReturn }
+}
+
+@MainActor
+private final class SpyPill: PillPresenting {
+    var states: [PillState] = []
+    var levels: [Float] = []
+    func show(_ state: PillState) { states.append(state) }
+    func updateLevel(_ level: Float) { levels.append(level) }
+    func hide() { states.append(.hidden) }
 }
 
 private final class SpyWriter: DictationLogging, @unchecked Sendable {
@@ -3411,11 +3433,62 @@ private func makeController(
 }
 
 @MainActor
-@Test func anErrorPillIsNotHiddenAutomatically() async {
-    // The vault redacts a security-refused take precisely because the pill keeps it.
-    // Hiding the pill would leave no copy anywhere.
-    #expect(PillState.error(message: "Password field.", text: "hunter2").isError)
-    #expect(PillState.settled(text: "x").isError == false)
+@Test func aRefusedTakeStaysOnScreenBecauseThePillIsItsOnlyCopy() async {
+    let pill = SpyPill()
+    let injector = SpyInjector()
+    injector.errorToThrow = .injectionRefused(reason: "the focused field is a password field")
+    let controller = DictationController(
+        transcriber: FakeTranscriber(text: "my bank password is hunter2", confidence: 0.9),
+        recorder: SpyRecorder(),
+        injector: injector,
+        writer: SpyWriter(),
+        pill: pill,
+        contextProvider: { InjectionContext(
+            secureInputEnabled: false, focusedElementRole: "AXSecureTextField",
+            frontmostBundleID: "com.apple.Safari", blockedBundleIDs: []) },
+        appNameProvider: { "Safari" },
+        settledDisplaySeconds: 0.05
+    )
+
+    await controller.handle(.beginHold)
+    await controller.handle(.commit)
+    try? await Task.sleep(for: .milliseconds(200))   // well past the auto-hide window
+
+    // The words the vault deliberately redacted must still be on screen, and copyable.
+    let last = pill.states.last
+    #expect(last?.isError == true)
+    #expect(last?.copyableText == "my bank password is hunter2")
+    #expect(pill.states.contains(.hidden) == false)
+}
+
+@MainActor
+@Test func anInformationalErrorHidesLikeAnythingElse() async {
+    let pill = SpyPill()
+    let writer = SpyWriter()
+    writer.errorToThrow = .vaultUnavailable(reason: "disk full")
+    let controller = DictationController(
+        transcriber: FakeTranscriber(text: "On my way.", confidence: 0.9),
+        recorder: SpyRecorder(),
+        injector: SpyInjector(),
+        writer: writer,
+        pill: pill,
+        contextProvider: { InjectionContext(
+            secureInputEnabled: false, focusedElementRole: "AXTextArea",
+            frontmostBundleID: "com.apple.TextEdit", blockedBundleIDs: []) },
+        appNameProvider: { "TextEdit" },
+        settledDisplaySeconds: 0.05
+    )
+
+    await controller.handle(.beginHold)
+    await controller.handle(.commit)
+
+    // The words reached the cursor, so the pill offers nothing to copy back...
+    let reported = pill.states.first { $0.isError }
+    #expect(reported?.copyableText == nil)
+
+    // ...and it does not nag: a disk hiccup must not sit on screen like a lost take.
+    try? await Task.sleep(for: .milliseconds(200))
+    #expect(pill.states.last == .hidden)
 }
 
 @MainActor
@@ -3444,16 +3517,29 @@ private func makeController(
 }
 
 @MainActor
-@Test func aFailedVaultWriteIsReportedRatherThanSwallowed() async {
+@Test func thePillReceivesTheUnredactedWordsEvenWhenTheVaultDoesNot() async {
+    let pill = SpyPill()
     let writer = SpyWriter()
-    writer.errorToThrow = .vaultUnavailable(reason: "disk full")
-    let (controller, injector, _, _) = makeController(writer: writer)
+    let injector = SpyInjector()
+    injector.errorToThrow = .injectionRefused(reason: "the focused field is a password field")
+    let controller = DictationController(
+        transcriber: FakeTranscriber(text: "hunter2", confidence: 0.9),
+        recorder: SpyRecorder(),
+        injector: injector,
+        writer: writer,
+        pill: pill,
+        contextProvider: { InjectionContext(
+            secureInputEnabled: false, focusedElementRole: "AXSecureTextField",
+            frontmostBundleID: "com.apple.Safari", blockedBundleIDs: []) },
+        appNameProvider: { "Safari" }
+    )
 
     await controller.handle(.beginHold)
     await controller.handle(.commit)
 
-    // The words still reached the cursor; the user is told the log did not get them.
-    #expect(injector.injected == ["On my way."])
+    // Both halves of the privacy rule, in one place: redacted on disk, intact on screen.
+    #expect(writer.written.first?.text == "[redacted: refused in a password context]")
+    #expect(pill.states.last?.copyableText == "hunter2")
 }
 
 @MainActor
@@ -3545,7 +3631,7 @@ public final class DictationController {
     private let recorder: DictationRecording
     private let injector: TextInjector
     private let writer: DictationLogging
-    private let pill: PillPanel?
+    private let pill: (any PillPresenting)?
     private let contextProvider: @Sendable () -> InjectionContext
     private let appNameProvider: @Sendable () -> String
     private let settledDisplaySeconds: TimeInterval
@@ -3558,7 +3644,7 @@ public final class DictationController {
         recorder: DictationRecording,
         injector: TextInjector,
         writer: DictationLogging,
-        pill: PillPanel?,
+        pill: (any PillPresenting)?,
         contextProvider: @escaping @Sendable () -> InjectionContext,
         appNameProvider: @escaping @Sendable () -> String,
         settledDisplaySeconds: TimeInterval = 2.5
@@ -3687,7 +3773,9 @@ public final class DictationController {
         if let failureMessage {
             await settle(.error(message: failureMessage, text: text))
         } else if vaultFailed {
-            await settle(.error(message: "Typed, but not saved to your vault.", text: text))
+            // No text payload: the words reached the cursor, so there is nothing for the
+            // user to copy back. This pill is informational and auto-hides.
+            await settle(.error(message: "Typed, but not saved to your vault.", text: nil))
         } else {
             await settle(.settled(text: text))
         }
@@ -3697,11 +3785,15 @@ public final class DictationController {
         pill?.show(state)
         hideTask?.cancel()
 
-        // An error pill is not transient. When a take is refused at a password field the
-        // vault deliberately stores a redaction, so the pill holds the ONLY copy of the
-        // words. Hiding it after a couple of seconds would destroy the recovery path the
-        // redaction depends on. It stays until the next take replaces it.
-        guard !state.isError else {
+        // A pill persists exactly when it holds the only copy of the words.
+        //
+        // A take refused at a password field is stored in the vault as a redaction, so the
+        // pill is the only place those words still exist and hiding it would destroy them.
+        // An error that is merely informational — the words reached the cursor but the log
+        // write failed — carries no text and hides like anything else, because nothing is
+        // lost by dismissing it. Treating every error the same would leave a trivial disk
+        // hiccup nagging on screen as insistently as an unrecoverable one.
+        guard !(state.isError && state.copyableText != nil) else {
             hideTask = nil
             return
         }
@@ -3719,7 +3811,7 @@ public final class DictationController {
 - [ ] **Step 5: Run the tests to verify they pass**
 
 Run: `swift test --filter DictationTests`
-Expected: PASS, 14 tests.
+Expected: PASS, 15 tests.
 
 - [ ] **Step 6: Run the whole suite**
 
