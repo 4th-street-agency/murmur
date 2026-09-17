@@ -43,4 +43,16 @@ struct MicRecorderReleaseTests {
         _ = await recorder.stop()
         #expect(await recorder.holdsInputDevice == false)
     }
+
+    /// The flag behind the warning surfaces. On a machine with a built-in microphone this
+    /// records a full-band input, so the flag must be false after a normal take.
+    @Test func aTakeOnAFullBandInputIsNotFlaggedAsDegraded() async {
+        let recorder = MicRecorder()
+        guard (try? await recorder.start { _ in }) != nil else { return }
+        _ = await recorder.stop()
+        let rate = AudioDevices.current()?.sampleRate ?? 0
+        if rate > AudioDevices.degradedSampleRateCeiling {
+            #expect(await recorder.lastTakeUsedDegradedInput == false)
+        }
+    }
 }

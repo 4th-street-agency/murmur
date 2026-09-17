@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import FluidAudio
 import Foundation
 import MurmurCore
@@ -45,11 +46,18 @@ public actor MicRecorder {
     private var drainTask: Task<Void, Never>?
     private var droppedBuffers = 0
     private var declinedStarts = 0
+    private let inputDevice: InputDeviceSetting
 
-    public init() {}
+    public init(inputDevice: InputDeviceSetting = .systemDefault) {
+        self.inputDevice = inputDevice
+    }
 
     /// Buffers that failed conversion during the last take. Non-zero means audio was lost.
     public var droppedBufferCount: Int { droppedBuffers }
+
+    /// Whether the last take recorded through an input running a voice profile. Read by the
+    /// menu and by the media pauser, which only needs its recovery delay in that case.
+    public private(set) var lastTakeUsedDegradedInput = false
 
     /// Whether an input device is still held open.
     ///
@@ -75,6 +83,24 @@ public actor MicRecorder {
 
         let engine = AVAudioEngine()
         self.engine = engine
+
+        // Only when the user picked a specific device. `.systemDefault` deliberately does
+        // nothing here: Murmur records where macOS points, including Bluetooth.
+        if let deviceID = AudioDevices.resolve(inputDevice) {
+            var id = deviceID
+            let unit = engine.inputNode.audioUnit
+            if let unit {
+                AudioUnitSetProperty(
+                    unit,
+                    kAudioOutputUnitProperty_CurrentDevice,
+                    kAudioUnitScope_Global,
+                    0,
+                    &id,
+                    UInt32(MemoryLayout<AudioDeviceID>.size)
+                )
+            }
+        }
+
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0 else {
@@ -82,6 +108,7 @@ public actor MicRecorder {
             state = .idle
             throw MurmurError.captureFailed(reason: "no input device available")
         }
+        lastTakeUsedDegradedInput = AudioDevices.isDegraded(sampleRate: format.sampleRate)
 
         // The AsyncStream is the ordering guarantee: `yield` is FIFO and one consumer
         // appends serially. Spawning an unstructured Task per buffer is neither ordered
