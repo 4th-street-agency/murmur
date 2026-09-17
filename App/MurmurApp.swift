@@ -20,7 +20,13 @@ struct MurmurApp: App {
         MenuBarExtra("Murmur", systemImage: "waveform") {
             MenuContent(delegate: delegate)
         }
+        Window("Notetaker", id: MurmurApp.notetakerWindowID) {
+            NotetakerWindow()
+        }
+        .defaultSize(width: 860, height: 560)
     }
+
+    static let notetakerWindowID = "notetaker"
 }
 
 /// The menu's contents, as a View holding the delegate with `@ObservedObject`.
@@ -35,6 +41,8 @@ private struct MenuContent: View {
 
     var body: some View {
         Text(delegate.status)
+        Divider()
+        NotetakerMenuButton()
         Divider()
         Button("Grant Accessibility…") {
             EventTapHotkeySource.requestAccessibilityPermission()
@@ -61,6 +69,22 @@ private struct MenuContent: View {
         Divider()
         Button("Quit") { NSApplication.shared.terminate(nil) }
             .keyboardShortcut("q")
+    }
+}
+
+/// Opens the notetaker window.
+///
+/// A separate view because `openWindow` is an environment action, and the menu's own
+/// buttons are built in a context that does not carry it.
+private struct NotetakerMenuButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("New note…") {
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: MurmurApp.notetakerWindowID)
+        }
+        .keyboardShortcut("n")
     }
 }
 
