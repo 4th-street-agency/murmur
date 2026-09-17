@@ -5,6 +5,7 @@ import HotkeyEngine
 import MediaControl
 import MurmurCore
 import MurmurUI
+import Refinery
 import SpeechCore
 import TextInjection
 import Vault
@@ -28,6 +29,7 @@ public final class DictationController {
     private let injector: TextInjector
     private let writer: DictationLogging
     private let pill: (any PillPresenting)?
+    private let refinery: Refinery?
     private let mediaPauser: (any MediaPausing)?
     private let contextProvider: @Sendable () -> InjectionContext
     private let appNameProvider: @Sendable () -> String
@@ -43,6 +45,7 @@ public final class DictationController {
         injector: TextInjector,
         writer: DictationLogging,
         pill: (any PillPresenting)?,
+        refinery: Refinery? = nil,
         mediaPauser: (any MediaPausing)? = nil,
         contextProvider: @escaping @Sendable () -> InjectionContext,
         appNameProvider: @escaping @Sendable () -> String,
@@ -54,6 +57,7 @@ public final class DictationController {
         self.injector = injector
         self.writer = writer
         self.pill = pill
+        self.refinery = refinery
         self.mediaPauser = mediaPauser
         self.contextProvider = contextProvider
         self.appNameProvider = appNameProvider
@@ -131,7 +135,11 @@ public final class DictationController {
             return
         }
 
-        let text = transcription.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let transcribed = transcription.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Refinement happens before the guard reads context, so the text sent to the cursor
+        // and the text written to the vault are the same string.
+        let text = refinery?.refine(transcribed) ?? transcribed
+        let rawText = (text == transcribed) ? nil : transcribed
         guard !text.isEmpty else {
             pill?.show(.hidden)
             return
@@ -146,17 +154,31 @@ public final class DictationController {
         // injector could not deliver is the whole point of logging refused takes.
         let refusal: InjectionRefusal?
         if case .refuse(let r) = InjectionGuard.decide(context) { refusal = r } else { refusal = nil }
-        let loggedText = (refusal?.isSecurityContext == true)
-            ? "[redacted: refused in a password context]"
-            : text
 
-        var take = DictationTake(
-            startedAt: startedAt,
-            text: loggedText,
-            appName: appNameProvider(),
-            appBundleID: context.frontmostBundleID,
-            confidence: transcription.confidence
-        )
+        let isSecurityRefusal = (refusal?.isSecurityContext == true)
+        var take: DictationTake
+        if isSecurityRefusal {
+            // The factory takes no text, so the spoken words cannot reach the vault
+            // through it. Writing the placeholder by hand here would put a second copy
+            // of that string in the codebase, and the invariant in DictationTake's
+            // initialiser fires on equality with the constant: drift by one character
+            // and the guard silently stops working.
+            take = DictationTake.redacted(
+                startedAt: startedAt,
+                appName: appNameProvider(),
+                appBundleID: context.frontmostBundleID,
+                confidence: transcription.confidence
+            )
+        } else {
+            take = DictationTake(
+                startedAt: startedAt,
+                text: text,
+                rawText: rawText,
+                appName: appNameProvider(),
+                appBundleID: context.frontmostBundleID,
+                confidence: transcription.confidence
+            )
+        }
 
         var failureMessage: String?
         do {

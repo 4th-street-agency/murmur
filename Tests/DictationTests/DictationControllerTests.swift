@@ -6,6 +6,7 @@ import TextInjection
 import HotkeyEngine
 import MediaControl
 import MurmurUI
+import Refinery
 @testable import Dictation
 
 private final class SpyInjector: TextInjector, @unchecked Sendable {
@@ -139,7 +140,7 @@ private func makeController(
 
     #expect(writer.written.count == 1)
     #expect(writer.written.first?.wasInserted == false)
-    #expect(writer.written.first?.text == "[redacted: refused in a password context]")
+    #expect(writer.written.first?.text == DictationTake.redactionPlaceholder)
     #expect(writer.written.first?.text.contains("hunter2") == false)
 }
 
@@ -314,7 +315,7 @@ private func makeController(
     await controller.handle(.commit)
 
     // Both halves of the privacy rule, in one place: redacted on disk, intact on screen.
-    #expect(writer.written.first?.text == "[redacted: refused in a password context]")
+    #expect(writer.written.first?.text == DictationTake.redactionPlaceholder)
     #expect(pill.states.last?.copyableText == "hunter2")
 }
 
@@ -424,5 +425,120 @@ struct MediaPausingTests {
         // Holding the pause through transcription, injection and the vault write would keep
         // the user's music off for the whole round trip rather than just while they speak.
         #expect(pauser.events.last == "resume")
+    }
+}
+
+// MARK: - Refinement
+
+@MainActor
+private func makeRefiningController(
+    transcriber: Transcriber,
+    injector: SpyInjector = SpyInjector(),
+    writer: SpyWriter = SpyWriter()
+) -> (DictationController, SpyInjector, SpyWriter) {
+    let refinery = Refinery(settings: RefinerySettings(
+        vocabulary: [VocabularyEntry(spoken: "murmur", written: "Murmur")]
+    ))
+    let controller = DictationController(
+        transcriber: transcriber,
+        recorder: SpyRecorder(),
+        injector: injector,
+        writer: writer,
+        pill: nil,
+        refinery: refinery,
+        contextProvider: { InjectionContext(
+            secureInputEnabled: false,
+            focusedElementRole: "AXTextArea",
+            frontmostBundleID: "com.apple.TextEdit",
+            blockedBundleIDs: []
+        ) },
+        appNameProvider: { "TextEdit" },
+        settledDisplaySeconds: 0.01,
+        recoverableDisplaySeconds: 0.01
+    )
+    return (controller, injector, writer)
+}
+
+@MainActor
+struct RefinementIntegrationTests {
+    @Test func theTextTypedAtTheCursorIsRefined() async {
+        // Capitalised, like every other fixture in this file: Parakeet capitalises sentence
+        // starts, and FillerRule only restores capitalisation that was there to begin with
+        // (see FillerRuleTests.itRestoresCapitalisationItRemoved). An all-lowercase fixture
+        // here would fail on that documented behaviour, not on anything this test means to
+        // check.
+        let (controller, injector, _) = makeRefiningController(
+            transcriber: FakeTranscriber(text: "Um ship murmur today", confidence: 0.9))
+        await controller.handle(.beginHold)
+        await controller.handle(.commit)
+        #expect(injector.injected == ["Ship Murmur today"])
+    }
+
+    /// The vault and the cursor must agree. A vault that records different words than were
+    /// typed is worse than no vault.
+    @Test func theVaultRecordsTheSameTextThatWasTyped() async {
+        let (controller, injector, writer) = makeRefiningController(
+            transcriber: FakeTranscriber(text: "um ship murmur today", confidence: 0.9))
+        await controller.handle(.beginHold)
+        await controller.handle(.commit)
+        #expect(writer.written.first?.text == injector.injected.first)
+    }
+
+    @Test func theVaultKeepsWhatWasHeardWhenRefinementChangedIt() async {
+        let (controller, _, writer) = makeRefiningController(
+            transcriber: FakeTranscriber(text: "um ship murmur today", confidence: 0.9))
+        await controller.handle(.beginHold)
+        await controller.handle(.commit)
+        #expect(writer.written.first?.rawText == "um ship murmur today")
+    }
+
+    @Test func itStoresNoRawTextWhenRefinementChangedNothing() async {
+        let (controller, _, writer) = makeRefiningController(
+            transcriber: FakeTranscriber(text: "Ship Murmur today", confidence: 0.9))
+        await controller.handle(.beginHold)
+        await controller.handle(.commit)
+        #expect(writer.written.first?.rawText == nil)
+    }
+
+    /// Refinement must not resurrect words the security guard redacted.
+    @Test func aRefusedTakeInAPasswordContextStillRedactsBothFields() async {
+        let refinery = Refinery(settings: RefinerySettings())
+        let writer = SpyWriter()
+        let controller = DictationController(
+            // Contains a filler, so refinement genuinely changes the text and rawText is
+            // non-nil. With an unchanged transcript rawText would be nil anyway and the
+            // mutation in step 6 could not fail.
+            transcriber: FakeTranscriber(text: "um hunter two is my password", confidence: 0.9),
+            recorder: SpyRecorder(),
+            injector: SpyInjector(),
+            writer: writer,
+            pill: nil,
+            refinery: refinery,
+            contextProvider: { InjectionContext(
+                secureInputEnabled: true,
+                focusedElementRole: "AXSecureTextField",
+                frontmostBundleID: "com.apple.Passwords",
+                blockedBundleIDs: []
+            ) },
+            appNameProvider: { "Passwords" },
+            settledDisplaySeconds: 0.01,
+            recoverableDisplaySeconds: 0.01
+        )
+        await controller.handle(.beginHold)
+        await controller.handle(.commit)
+        let take = writer.written.first
+        #expect(take?.text.contains("redacted") == true)
+        #expect(take?.rawText == nil, "the raw text must never carry a spoken password")
+    }
+
+    @Test func aControllerWithNoRefineryTypesTheTranscriptUnchanged() async {
+        let injector = SpyInjector()
+        let (controller, _, _, _) = makeController(
+            transcriber: FakeTranscriber(text: "um ship murmur today", confidence: 0.9),
+            injector: injector
+        )
+        await controller.handle(.beginHold)
+        await controller.handle(.commit)
+        #expect(injector.injected == ["um ship murmur today"])
     }
 }

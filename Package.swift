@@ -36,7 +36,7 @@ let package = Package(
         .target(name: "Refinery", dependencies: ["MurmurCore"]),
         .target(name: "Dictation", dependencies: [
             "MurmurCore", "SpeechCore", "AudioCapture",
-            "TextInjection", "HotkeyEngine", "Vault", "MurmurUI", "MediaControl",
+            "TextInjection", "HotkeyEngine", "Vault", "MurmurUI", "MediaControl", "Refinery",
         ]),
         .target(name: "SettingsKit", dependencies: ["MurmurCore", "Refinery"]),
         .testTarget(name: "MurmurCoreTests", dependencies: ["MurmurCore"]),
