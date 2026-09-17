@@ -49,12 +49,23 @@ public final class SettingsStore {
             return try JSONDecoder().decode(MurmurSettings.self, from: data)
         } catch {
             // Keep what could not be read. Throwing it away would delete hand-typed
-            // vocabulary with no way to get it back.
-            let preserved = file.appendingPathExtension("invalid")
-            try? FileManager.default.removeItem(at: preserved)
-            try? FileManager.default.moveItem(at: file, to: preserved)
+            // vocabulary with no way to get it back — and that includes a copy preserved
+            // by an earlier corruption, which an unconditional remove would have clobbered
+            // on the second failure.
+            try? FileManager.default.moveItem(at: file, to: freePreservedURL())
             return nil
         }
+    }
+
+    /// `settings.json.invalid`, or the first numbered variant that does not exist yet.
+    private func freePreservedURL() -> URL {
+        let base = file.appendingPathExtension("invalid")
+        guard FileManager.default.fileExists(atPath: base.path) else { return base }
+        for n in 2...100 {
+            let candidate = file.appendingPathExtension("invalid-\(n)")
+            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+        }
+        return file.appendingPathExtension("invalid-\(UUID().uuidString)")
     }
 
     public func save(_ settings: MurmurSettings) throws {
