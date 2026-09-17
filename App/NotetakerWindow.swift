@@ -5,25 +5,43 @@ import SpeechCore
 import SwiftUI
 import Vault
 
-/// Drives one note: the text you type, and the audio the machine hears.
+/// Drives one note: the text you type, and the audio this Mac hears.
 @MainActor
 final class NotetakerModel: ObservableObject {
     @Published var note = Note()
+    @Published private(set) var notes: [Note] = []
     @Published private(set) var isRecording = false
     @Published private(set) var status = "Ready"
     @Published private(set) var level: Float = 0
-    @Published private(set) var savedTo: URL?
 
-    private let recorder = SystemAudioRecorder()
+    /// Set from settings, so a changed folder or microphone choice applies to the next
+    /// recording without relaunching the app.
+    var vaultRoot: URL = DictationSettings.defaultVaultRoot { didSet { refresh() } }
+    var includesMicrophone = true
+
+    private var recorder: SystemAudioRecorder?
     private let transcriber: Transcriber
-    private let writer: NoteWriter
 
-    init(
-        transcriber: Transcriber = ParakeetTranscriber(version: .englishOnly),
-        writer: NoteWriter = NoteWriter(root: DictationSettings.defaultVaultRoot)
-    ) {
+    init(transcriber: Transcriber = ParakeetTranscriber(version: .englishOnly)) {
         self.transcriber = transcriber
-        self.writer = writer
+    }
+
+    private var writer: NoteWriter { NoteWriter(root: vaultRoot) }
+
+    func refresh() {
+        let writer = self.writer
+        Task { notes = await writer.list() }
+    }
+
+    func newNote() {
+        note = Note()
+        status = "Ready"
+    }
+
+    func open(_ note: Note) {
+        guard !isRecording else { return }
+        self.note = note
+        status = "Opened"
     }
 
     func toggleRecording() {
@@ -31,13 +49,18 @@ final class NotetakerModel: ObservableObject {
     }
 
     private func start() async {
+        let recorder = SystemAudioRecorder(includesMicrophone: includesMicrophone)
+        self.recorder = recorder
         do {
             try await recorder.start { [weak self] level in
                 Task { @MainActor in self?.level = level }
             }
             isRecording = true
-            status = "Recording this device's audio"
+            status = includesMicrophone
+                ? "Recording this device and your microphone"
+                : "Recording this device's audio"
         } catch {
+            self.recorder = nil
             status = "Could not start recording. \(error.localizedDescription)"
         }
     }
@@ -46,7 +69,9 @@ final class NotetakerModel: ObservableObject {
         isRecording = false
         level = 0
         status = "Transcribing…"
+        guard let recorder else { return }
         let samples = await recorder.stop()
+        self.recorder = nil
 
         guard !samples.isEmpty else {
             status = "Nothing was captured. Was anything playing?"
@@ -58,9 +83,9 @@ final class NotetakerModel: ObservableObject {
             if text.isEmpty {
                 status = "Captured audio, but no speech was recognised."
             } else {
-                // Appended, not replaced: a note can hold several recorded stretches.
+                // Appended, not replaced: one note can hold several recorded stretches.
                 note.transcript += note.transcript.isEmpty ? text : "\n\n\(text)"
-                status = "Transcribed \(Int(samples.duration))s of audio"
+                status = "Transcribed \(Int(samples.duration)) seconds"
             }
         } catch {
             status = "Could not transcribe. \(error.localizedDescription)"
@@ -70,119 +95,156 @@ final class NotetakerModel: ObservableObject {
 
     func save() {
         let note = self.note
+        let writer = self.writer
         Task {
             do {
-                let url = try await writer.save(note)
-                savedTo = url
+                _ = try await writer.save(note)
                 if !isRecording { status = "Saved" }
+                refresh()
             } catch {
                 status = "Could not save. \(error.localizedDescription)"
             }
         }
     }
 
-    func revealSavedNote() {
-        guard let savedTo else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([savedTo])
+    func reveal() {
+        NSWorkspace.shared.activateFileViewerSelecting([writer.url(for: note)])
     }
 }
 
-struct NotetakerWindow: View {
+struct NotetakerPane: View {
+    @ObservedObject var settings: AppSettings
     @StateObject private var model = NotetakerModel()
 
     var body: some View {
+        HSplitView {
+            noteList
+            editor
+        }
+        .onAppear {
+            model.vaultRoot = settings.vaultRoot
+            model.includesMicrophone = settings.document.recordsMicrophoneInNotes
+            model.refresh()
+        }
+        .onChange(of: settings.vaultRoot) { _, new in model.vaultRoot = new }
+        .onChange(of: settings.document.recordsMicrophoneInNotes) { _, new in
+            model.includesMicrophone = new
+        }
+    }
+
+    private var noteList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
+            HStack {
+                Text("My notes").font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Button {
+                    model.newNote()
+                } label: {
+                    Label("New note", systemImage: "plus")
+                }
+                .buttonStyle(.borderless)
+                .help("Start a new note")
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
             Divider()
-            HSplitView {
-                thoughts
-                transcript
-            }
-            Divider()
-            footer
-        }
-        .frame(minWidth: 760, minHeight: 480)
-    }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            TextField("Untitled note", text: $model.note.title)
-                .textFieldStyle(.plain)
-                .font(.system(size: 20, weight: .semibold))
-                .onSubmit { model.save() }
-
-            Spacer()
-
-            if model.isRecording {
-                // A live level, so it is obvious the capture is real and not just a
-                // button that changed colour.
-                LevelBar(level: model.level)
-            }
-
-            Button {
-                model.toggleRecording()
-            } label: {
-                Label(
-                    model.isRecording ? "Stop" : "Record device audio",
-                    systemImage: model.isRecording ? "stop.fill" : "record.circle"
-                )
-            }
-            .keyboardShortcut("r", modifiers: [.command])
-        }
-        .padding(14)
-    }
-
-    private var thoughts: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("My thoughts")
-                .font(.caption).foregroundStyle(.secondary)
-            TextEditor(text: $model.note.thoughts)
-                .font(.system(size: 13, design: .monospaced))
-                .scrollContentBackground(.hidden)
-        }
-        .padding(12)
-        .frame(minWidth: 300)
-    }
-
-    private var transcript: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Transcript")
-                .font(.caption).foregroundStyle(.secondary)
-            if model.note.transcript.isEmpty {
-                Text("What this Mac plays will be transcribed here.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.tertiary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if model.notes.isEmpty {
+                Text("No notes yet.")
+                    .font(.callout).foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(14)
             } else {
-                ScrollView {
-                    Text(model.note.transcript)
-                        .font(.system(size: 13))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                List(model.notes, id: \.startedAt) { note in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(note.displayTitle).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        Text(note.startedAt, format: .dateTime.month().day().hour().minute())
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.open(note) }
+                }
+                .listStyle(.inset)
+            }
+        }
+        .frame(minWidth: 220, idealWidth: 260, maxWidth: 340)
+    }
+
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                TextField("Untitled note", text: $model.note.title)
+                    .textFieldStyle(.plain)
+                    // A serif title, so a note reads as a document rather than a form.
+                    .font(.system(size: 22, weight: .semibold, design: .serif))
+                    .onSubmit { model.save() }
+
+                Spacer()
+
+                if model.isRecording { LevelBar(level: model.level) }
+
+                Button {
+                    model.toggleRecording()
+                } label: {
+                    Label(
+                        model.isRecording ? "Stop" : "Record",
+                        systemImage: model.isRecording ? "stop.fill" : "record.circle"
+                    )
+                }
+                .keyboardShortcut("r", modifiers: [.command])
+                .tint(model.isRecording ? .red : .accentColor)
+            }
+            .padding(14)
+
+            Divider()
+
+            HSplitView {
+                section("My thoughts") {
+                    TextEditor(text: $model.note.thoughts)
+                        .font(.system(size: 13, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                }
+                section("Transcript") {
+                    if model.note.transcript.isEmpty {
+                        Text("What this Mac plays, and your microphone, will be transcribed here.")
+                            .font(.system(size: 13)).foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    } else {
+                        ScrollView {
+                            Text(model.note.transcript)
+                                .font(.system(size: 13)).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                    }
                 }
             }
+
+            Divider()
+
+            HStack {
+                Text(model.status).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Reveal note") { model.reveal() }.buttonStyle(.link).font(.caption)
+                Button("Save") { model.save() }.keyboardShortcut("s", modifiers: [.command])
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+        }
+    }
+
+    private func section<Content: View>(
+        _ title: String, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            content()
         }
         .padding(12)
         .frame(minWidth: 260)
     }
-
-    private var footer: some View {
-        HStack {
-            Text(model.status).font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            if model.savedTo != nil {
-                Button("Reveal note") { model.revealSavedNote() }
-                    .buttonStyle(.link).font(.caption)
-            }
-            Button("Save") { model.save() }
-                .keyboardShortcut("s", modifiers: [.command])
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
 }
 
-/// Eight bars driven by the capture level.
+/// Eight bars driven by the capture level, so it is visibly recording rather than just a
+/// button that changed colour.
 private struct LevelBar: View {
     let level: Float
 
@@ -191,7 +253,7 @@ private struct LevelBar: View {
             ForEach(0..<8, id: \.self) { index in
                 let threshold = Float(index + 1) / 8
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(level >= threshold ? Color.accentColor : Color.secondary.opacity(0.25))
+                    .fill(level >= threshold ? Color.red : Color.secondary.opacity(0.25))
                     .frame(width: 3, height: 4 + CGFloat(index) * 1.5)
             }
         }

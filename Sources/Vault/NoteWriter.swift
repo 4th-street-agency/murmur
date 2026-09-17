@@ -75,6 +75,51 @@ public actor NoteWriter {
         return file
     }
 
+    /// Every saved note, newest first.
+    public func list() -> [Note] {
+        let folder = root.appendingPathComponent("notes", isDirectory: true)
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files
+            .filter { $0.pathExtension == "md" }
+            .compactMap { Self.parse((try? String(contentsOf: $0, encoding: .utf8)) ?? "") }
+            .sorted { $0.startedAt > $1.startedAt }
+    }
+
+    /// Reads a note back from its Markdown, so what was saved is what reopens.
+    ///
+    /// The file is the source of truth rather than a sidecar database: a note edited in
+    /// Obsidian and reopened here has to show the edit.
+    public static func parse(_ markdown: String) -> Note? {
+        guard markdown.hasPrefix("---") else { return nil }
+        var note = Note()
+        let lines = markdown.components(separatedBy: "\n")
+        var index = 1
+        while index < lines.count, lines[index] != "---" {
+            let line = lines[index]
+            if line.hasPrefix("title: ") { note.title = String(line.dropFirst(7)) }
+            if line.hasPrefix("date: ") {
+                note.startedAt = ISO8601DateFormatter().date(from: String(line.dropFirst(6))) ?? Date()
+            }
+            index += 1
+        }
+        var section = ""
+        var body: [String: [String]] = [:]
+        for line in lines[min(index + 1, lines.count)...] {
+            if line.hasPrefix("## ") {
+                section = String(line.dropFirst(3))
+                continue
+            }
+            if !section.isEmpty { body[section, default: []].append(line) }
+        }
+        func text(_ key: String) -> String {
+            (body[key] ?? []).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        note.thoughts = text("My thoughts")
+        note.transcript = text("Transcript")
+        return note
+    }
+
     public static func markdown(for note: Note) -> String {
         let stamp = ISO8601DateFormatter().string(from: note.startedAt)
         var out = """

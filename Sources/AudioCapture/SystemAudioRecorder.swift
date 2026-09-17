@@ -32,7 +32,17 @@ public actor SystemAudioRecorder {
     private var continuation: AsyncStream<[Float]>.Continuation?
     private var drainTask: Task<Void, Never>?
 
-    public init() {}
+    /// Whether to mix this Mac's microphone into the recording.
+    ///
+    /// On for meetings, where the device audio is only the other people. Worth turning off
+    /// when recording something you are only listening to: opening the mic on a Bluetooth
+    /// headset forces it into the hands-free profile, which drops playback to mono at half
+    /// the rate for as long as the recording runs.
+    private let includesMicrophone: Bool
+
+    public init(includesMicrophone: Bool = true) {
+        self.includesMicrophone = includesMicrophone
+    }
 
     /// True while a recording is open. Mirrors `MicRecorder.holdsInputDevice`.
     public var isRecording: Bool { state == .running }
@@ -64,6 +74,15 @@ public actor SystemAudioRecorder {
             throw MurmurError.captureFailed(reason: "could not identify the output device")
         }
 
+        // The mic joins the same aggregate, so both sides of a conversation land in one
+        // stream and stay in sync without us aligning two recordings after the fact.
+        var subDevices: [[String: Any]] = [[kAudioSubDeviceUIDKey: outputUID]]
+        if includesMicrophone,
+           let inputUID = Self.stringProperty(Self.defaultInputDevice(), kAudioDevicePropertyDeviceUID),
+           inputUID != outputUID {
+            subDevices.append([kAudioSubDeviceUIDKey: inputUID])
+        }
+
         let settings: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Murmur Note Capture",
             kAudioAggregateDeviceUIDKey: "com.isaacwinters.murmur.capture.\(UUID().uuidString)",
@@ -71,7 +90,7 @@ public actor SystemAudioRecorder {
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
             kAudioAggregateDeviceMainSubDeviceKey: outputUID,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
+            kAudioAggregateDeviceSubDeviceListKey: subDevices,
             kAudioAggregateDeviceTapListKey: [[
                 kAudioSubTapUIDKey: tapUID,
                 kAudioSubTapDriftCompensationKey: true,
@@ -84,7 +103,12 @@ public actor SystemAudioRecorder {
         }
         aggregate = newAggregate
 
-        guard let format = Self.tapFormat(tap) else {
+        // The aggregate's rate, not the tap's: with the mic mixed in there are several
+        // sub-device streams, and the aggregate presents them all at one rate.
+        let captureRate = Self.nominalSampleRate(aggregate)
+        guard captureRate > 0, let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: captureRate, channels: 1, interleaved: false
+        ) else {
             teardown()
             throw MurmurError.captureFailed(reason: "could not read the capture format")
         }
@@ -154,39 +178,67 @@ public actor SystemAudioRecorder {
 
     // MARK: - CoreAudio plumbing
 
+    /// Sums every sub-device stream down to one mono buffer.
+    ///
+    /// With the mic mixed in there is more than one buffer: the tap's stereo output and
+    /// the mic's input arrive as separate streams in the same cycle. Averaging rather than
+    /// summing keeps a loud meeting from clipping when both sides talk at once.
     private nonisolated static func downmix(
         _ buffers: UnsafeMutableAudioBufferListPointer,
-        format: AudioStreamBasicDescription,
+        format: AVAudioFormat,
         converter: AudioConverter
     ) -> [Float]? {
-        guard let source = AVAudioFormat(streamDescription: withUnsafePointer(to: format) { $0 }),
-              let first = buffers.first, let data = first.mData
-        else { return nil }
-        let frames = Int(first.mDataByteSize) / MemoryLayout<Float>.size
-            / max(Int(first.mNumberChannels), 1)
+        var frames = 0
+        for buffer in buffers where buffer.mData != nil {
+            let channels = max(Int(buffer.mNumberChannels), 1)
+            frames = max(frames, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size / channels)
+        }
         guard frames > 0,
-              let buffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(frames))
+              let mixed = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let destination = mixed.floatChannelData
         else { return nil }
-        buffer.frameLength = AVAudioFrameCount(frames)
-        if let dest = buffer.floatChannelData {
-            let channels = Int(first.mNumberChannels)
-            let src = data.assumingMemoryBound(to: Float.self)
-            // Interleaved in, planar out.
-            for channel in 0..<min(channels, Int(source.channelCount)) {
-                for frame in 0..<frames { dest[channel][frame] = src[frame * channels + channel] }
+        mixed.frameLength = AVAudioFrameCount(frames)
+
+        var contributing = 0
+        for frame in 0..<frames { destination[0][frame] = 0 }
+        for buffer in buffers {
+            guard let data = buffer.mData else { continue }
+            let channels = max(Int(buffer.mNumberChannels), 1)
+            let available = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size / channels
+            guard available > 0 else { continue }
+            contributing += 1
+            let source = data.assumingMemoryBound(to: Float.self)
+            for frame in 0..<min(frames, available) {
+                var sum: Float = 0
+                for channel in 0..<channels { sum += source[frame * channels + channel] }
+                destination[0][frame] += sum / Float(channels)
             }
         }
-        return try? converter.resampleBuffer(buffer)
+        guard contributing > 0 else { return nil }
+        if contributing > 1 {
+            let scale = 1 / Float(contributing)
+            for frame in 0..<frames { destination[0][frame] *= scale }
+        }
+        return try? converter.resampleBuffer(mixed)
     }
 
-    private nonisolated static func tapFormat(_ tap: AudioObjectID) -> AudioStreamBasicDescription? {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioTapPropertyFormat,
+    private nonisolated static func nominalSampleRate(_ device: AudioDeviceID) -> Double {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate,
             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        var format = AudioStreamBasicDescription()
-        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        guard AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &format) == noErr
-        else { return nil }
-        return format
+        var rate = Double(0)
+        var size = UInt32(MemoryLayout<Double>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &rate) == noErr
+        else { return 0 }
+        return rate
+    }
+
+    private nonisolated static func defaultInputDevice() -> AudioDeviceID {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id)
+        return id
     }
 
     private nonisolated static func defaultOutputDevice() -> AudioDeviceID {

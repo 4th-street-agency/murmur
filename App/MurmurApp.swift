@@ -15,18 +15,22 @@ import Vault
 @main
 struct MurmurApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var settings = AppSettings()
 
     var body: some Scene {
+        Window("Murmur", id: MurmurApp.mainWindowID) {
+            MainWindow(settings: settings, delegate: delegate)
+        }
+        .defaultSize(width: 1040, height: 660)
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+        }
         MenuBarExtra("Murmur", systemImage: "waveform") {
             MenuContent(delegate: delegate)
         }
-        Window("Notetaker", id: MurmurApp.notetakerWindowID) {
-            NotetakerWindow()
-        }
-        .defaultSize(width: 860, height: 560)
     }
 
-    static let notetakerWindowID = "notetaker"
+    static let mainWindowID = "murmur-main"
 }
 
 /// The menu's contents, as a View holding the delegate with `@ObservedObject`.
@@ -42,7 +46,7 @@ private struct MenuContent: View {
     var body: some View {
         Text(delegate.status)
         Divider()
-        NotetakerMenuButton()
+        OpenMurmurButton()
         Divider()
         Button("Grant Accessibility…") {
             EventTapHotkeySource.requestAccessibilityPermission()
@@ -60,12 +64,6 @@ private struct MenuContent: View {
                 Text("Microphone: \(device.name)")
             }
         }
-        Button("Open vault folder") {
-            NSWorkspace.shared.open(DictationSettings.defaultVaultRoot)
-        }
-        Button("Reveal settings file") {
-            NSWorkspace.shared.activateFileViewerSelecting([delegate.settingsFileURL])
-        }
         Divider()
         Button("Quit") { NSApplication.shared.terminate(nil) }
             .keyboardShortcut("q")
@@ -76,15 +74,15 @@ private struct MenuContent: View {
 ///
 /// A separate view because `openWindow` is an environment action, and the menu's own
 /// buttons are built in a context that does not carry it.
-private struct NotetakerMenuButton: View {
+private struct OpenMurmurButton: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button("New note…") {
+        Button("Open Murmur…") {
             NSApp.activate(ignoringOtherApps: true)
-            openWindow(id: MurmurApp.notetakerWindowID)
+            openWindow(id: MurmurApp.mainWindowID)
         }
-        .keyboardShortcut("n")
+        .keyboardShortcut("o")
     }
 }
 
