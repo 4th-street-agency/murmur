@@ -10,7 +10,7 @@ public protocol MediaKeySending: Sendable {
 @MainActor
 public protocol MediaPausing: AnyObject, Sendable {
     func pauseForCapture()
-    func resumeAfterCapture()
+    func resumeAfterCapture(routeNeedsRecovery: Bool)
 }
 
 /// Posts `NX_KEYTYPE_PLAY` the way the keyboard does.
@@ -91,19 +91,24 @@ public final class SystemMediaPauser: MediaPausing {
         keys.sendPlayPause()
     }
 
-    /// Put the music back, after giving the audio route time to recover.
+    /// Put the music back, after giving the audio route time to recover if it needs to.
     ///
     /// Releasing the microphone is not instant on a Bluetooth headset: macOS needs roughly
     /// 1.5s to switch back from the hands-free profile to A2DP, measured on AirPods Pro.
     /// Resuming at once means the first moment of music plays mono at half rate and sounds
-    /// thin, so the resume waits the route out and comes back clean.
-    public func resumeAfterCapture() {
+    /// thin, so the resume waits the route out and comes back clean. A take recorded on a
+    /// built-in or wired microphone never caused that switch, so `routeNeedsRecovery` lets
+    /// the caller skip the wait entirely in that case.
+    public func resumeAfterCapture(routeNeedsRecovery: Bool) {
         // Deliberately not gated on `isEnabled`. Turning the setting off mid-take must not
         // strand paused music: the debt is owed by the toggle already sent, not by the
         // setting's current value.
         guard owesResume, resumeTask == nil else { return }
+        // The delay is a Bluetooth profile-switch allowance, not a general settling time.
+        // A take that never opened a Bluetooth input has nothing to wait for.
+        let delay = routeNeedsRecovery ? resumeDelay : .zero
         resumeTask = Task { [weak self] in
-            try? await Task.sleep(for: self?.resumeDelay ?? .zero)
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             self?.finishResume()
         }

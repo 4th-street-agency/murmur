@@ -42,7 +42,7 @@ struct MediaPauserTests {
         let (pauser, keys) = pauser(playing: ["com.apple.Music"])
         pauser.pauseForCapture()
         #expect(keys.count == 1, "should have sent one pause toggle")
-        pauser.resumeAfterCapture()
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
         await pauser.awaitPendingResume()
         #expect(keys.count == 2, "should have sent the matching resume toggle")
     }
@@ -51,7 +51,7 @@ struct MediaPauserTests {
     @Test func itSendsNothingAtAllWhenNothingIsPlaying() async {
         let (pauser, keys) = pauser(playing: [])
         pauser.pauseForCapture()
-        pauser.resumeAfterCapture()
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
         await pauser.awaitPendingResume()
         #expect(keys.count == 0, "a toggle with nothing playing would start music")
     }
@@ -59,7 +59,7 @@ struct MediaPauserTests {
     @Test func itSendsNothingWhenTheSettingIsOff() async {
         let (pauser, keys) = pauser(playing: ["com.apple.Music"], enabled: false)
         pauser.pauseForCapture()
-        pauser.resumeAfterCapture()
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
         await pauser.awaitPendingResume()
         #expect(keys.count == 0)
     }
@@ -70,7 +70,7 @@ struct MediaPauserTests {
             let (pauser, keys) = pauser(playing: playing)
             pauser.pauseForCapture()
             let afterPause = keys.count
-            pauser.resumeAfterCapture()
+            pauser.resumeAfterCapture(routeNeedsRecovery: true)
             await pauser.awaitPendingResume()
             #expect(keys.count == afterPause * 2,
                     "every pause toggle needs exactly one resume toggle (playing: \(playing))")
@@ -82,15 +82,15 @@ struct MediaPauserTests {
         pauser.pauseForCapture()
         pauser.pauseForCapture()
         #expect(keys.count == 1, "a second pause would unpause what the first paused")
-        pauser.resumeAfterCapture()
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
         await pauser.awaitPendingResume()
         #expect(keys.count == 2)
     }
 
     @Test func aResumeWithoutAPauseNeverSendsAnything() async {
         let (pauser, keys) = pauser(playing: ["com.apple.Music"])
-        pauser.resumeAfterCapture()
-        pauser.resumeAfterCapture()
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
         await pauser.awaitPendingResume()
         #expect(keys.count == 0, "resuming what we never paused would start music")
     }
@@ -105,7 +105,7 @@ struct MediaPauserTests {
         )
         pauser.pauseForCapture()
         enabled.value = false
-        pauser.resumeAfterCapture()
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
         await pauser.awaitPendingResume()
         #expect(keys.count == 2, "music paused by Murmur must be put back regardless")
     }
@@ -125,7 +125,7 @@ struct MediaPauserTests {
         pauser.pauseForCapture()
 
         let askedAt = ContinuousClock.now
-        pauser.resumeAfterCapture()
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
         await pauser.awaitPendingResume()
 
         #expect(keys.count == 2, "the resume must still arrive after the delay")
@@ -140,14 +140,14 @@ struct MediaPauserTests {
     @Test func aTakeStartingInsideTheDelayKeepsTheMusicPaused() async {
         let (pauser, keys) = pauser(playing: ["com.apple.Music"], delay: .milliseconds(400))
         pauser.pauseForCapture()
-        pauser.resumeAfterCapture()
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
         pauser.pauseForCapture()          // next take begins before the resume fires
         #expect(keys.count == 1, "no second pause: the music is already paused")
 
         try? await Task.sleep(for: .milliseconds(600))
         #expect(keys.count == 1, "the cancelled resume must never fire")
 
-        pauser.resumeAfterCapture()
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
         await pauser.awaitPendingResume()
         #expect(keys.count == 2, "and the debt is still settled when that take ends")
     }
@@ -164,6 +164,36 @@ struct MediaPauserTests {
             sensor: StubSensor(playing: []), keys: SpyKeys(), isEnabled: { true }
         )
         #expect(pauser.configuredResumeDelay >= .milliseconds(1500))
+    }
+
+    /// The 1.5s delay exists only to let a Bluetooth headset leave the hands-free profile.
+    /// A take recorded on a built-in or wired microphone never caused that switch, so making
+    /// the user wait for it is pure latency.
+    @Test func itResumesImmediatelyWhenNoBluetoothRouteWasUsed() async {
+        let delay = Duration.milliseconds(400)
+        let (pauser, keys) = pauser(playing: ["com.apple.Music"], delay: delay)
+        pauser.pauseForCapture()
+
+        let askedAt = ContinuousClock.now
+        pauser.resumeAfterCapture(routeNeedsRecovery: false)
+        await pauser.awaitPendingResume()
+
+        #expect(keys.count == 2)
+        let waited = askedAt.duration(to: try! #require(keys.lastSentAt))
+        #expect(waited < delay / 2, "resume waited \(waited) for a route that never switched")
+    }
+
+    @Test func itStillWaitsWhenABluetoothRouteWasUsed() async {
+        let delay = Duration.milliseconds(400)
+        let (pauser, keys) = pauser(playing: ["com.apple.Music"], delay: delay)
+        pauser.pauseForCapture()
+
+        let askedAt = ContinuousClock.now
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
+        await pauser.awaitPendingResume()
+
+        let waited = askedAt.duration(to: try! #require(keys.lastSentAt))
+        #expect(waited >= delay - .milliseconds(50), "resume waited only \(waited)")
     }
 
     /// Runs against the live system, so it pins what must never appear rather than a

@@ -25,6 +25,8 @@ private final class SpyRecorder: DictationRecording, @unchecked Sendable {
     var startCount = 0
     var stopCount = 0
     var errorToThrow: MurmurError?
+    var usedDegradedInputValue = false
+    var usedDegradedInput: Bool { usedDegradedInputValue }
 
     func start(onLevel: @escaping @Sendable (Float) -> Void) async throws {
         startCount += 1
@@ -342,7 +344,7 @@ private func makeController(
 private final class SpyPauser: MediaPausing {
     private(set) var events: [String] = []
     func pauseForCapture() { events.append("pause") }
-    func resumeAfterCapture() { events.append("resume") }
+    func resumeAfterCapture(routeNeedsRecovery: Bool) { events.append("resume") }
 
     /// Media must never be left paused after a take, whichever way the take ended.
     var isBalanced: Bool { events.count.isMultiple(of: 2) && events.last != "pause" }

@@ -13,6 +13,7 @@ import Vault
 public protocol DictationRecording: Sendable {
     func start(onLevel: @escaping @Sendable (Float) -> Void) async throws
     func stop() async -> AudioSamples
+    var usedDegradedInput: Bool { get async }
 }
 
 public protocol DictationLogging: Sendable {
@@ -96,7 +97,7 @@ public final class DictationController {
             }
         } catch {
             captureStartedAt = nil
-            mediaPauser?.resumeAfterCapture()
+            mediaPauser?.resumeAfterCapture(routeNeedsRecovery: await recorder.usedDegradedInput)
             await settle(.error(message: "Could not start the microphone.", text: nil))
         }
     }
@@ -108,7 +109,7 @@ public final class DictationController {
         // otherwise see a take still in progress and be silently dropped.
         captureStartedAt = nil
         _ = await recorder.stop()
-        mediaPauser?.resumeAfterCapture()
+        mediaPauser?.resumeAfterCapture(routeNeedsRecovery: await recorder.usedDegradedInput)
         pill?.show(.hidden)
     }
 
@@ -120,7 +121,7 @@ public final class DictationController {
         // Resumed here rather than at the end of the take: the user has stopped speaking,
         // so there is no reason to hold their music through transcription, injection and
         // the vault write. Every path below this line returns without touching it again.
-        mediaPauser?.resumeAfterCapture()
+        mediaPauser?.resumeAfterCapture(routeNeedsRecovery: await recorder.usedDegradedInput)
         pill?.show(.transcribing)
 
         let transcription: Transcription
