@@ -35,3 +35,36 @@ public struct DictationTake: Sendable, Equatable, Identifiable {
         self.wasInserted = wasInserted
     }
 }
+
+extension DictationTake {
+    /// What the vault stores in place of the words when a take is refused for a security
+    /// reason.
+    public static let redactionPlaceholder = "[redacted: refused in a password context]"
+
+    /// A take refused in a security context: the words are removed rather than stored.
+    ///
+    /// A factory rather than a convention. Murmur declines to type into a password field,
+    /// and writing those same words to a Markdown file that Obsidian indexes and Git
+    /// tracks would defeat the guard entirely. `rawText` holds the unrefined transcript,
+    /// so it is exactly the field a spoken password would survive in. Callers cannot
+    /// build a redacted take that still carries it, because this initialiser is the only
+    /// way to make one and it does not take the words at all.
+    public static func redacted(
+        id: UUID = UUID(),
+        startedAt: Date,
+        appName: String,
+        appBundleID: String,
+        confidence: Float
+    ) -> DictationTake {
+        DictationTake(
+            id: id,
+            startedAt: startedAt,
+            text: redactionPlaceholder,
+            rawText: nil,
+            appName: appName,
+            appBundleID: appBundleID,
+            confidence: confidence,
+            wasInserted: false
+        )
+    }
+}

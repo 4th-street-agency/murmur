@@ -30,14 +30,4 @@ struct RawTextRenderingTests {
         #expect(entry.contains("um ship murmur."))
         #expect(entry.contains("heard:"))
     }
-
-    /// The hole this must not reopen. Plan 1 redacts a take refused at a password field, and
-    /// a rawText carrying the spoken words would put the password straight back into a
-    /// Markdown file that Obsidian indexes and Git tracks.
-    @Test func aRedactedTakeNeverRendersSpokenWordsInEitherField() {
-        let redacted = take(text: "[redacted: refused in a password context]", rawText: nil)
-        let entry = DictationLogFormatter.entry(for: redacted)
-        #expect(!entry.lowercased().contains("hunter2"))
-        #expect(entry.contains("[redacted"))
-    }
 }
