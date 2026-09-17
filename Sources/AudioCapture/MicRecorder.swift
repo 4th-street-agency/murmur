@@ -59,6 +59,14 @@ public actor MicRecorder {
     /// menu and by the media pauser, which only needs its recovery delay in that case.
     public private(set) var lastTakeUsedDegradedInput = false
 
+    /// Whether the last take actually recorded on the device the user chose.
+    ///
+    /// False only when a specific device was configured and forcing it failed, in which
+    /// case the take ran on whatever the engine opened instead. Recording on a device the
+    /// user did not pick is worth surfacing, but not worth failing a take over: the
+    /// fallback still captures audio, and an absent device already falls back by design.
+    public private(set) var lastTakeHonouredDeviceChoice = true
+
     /// Whether an input device is still held open.
     ///
     /// Observable because "the mic was stopped" and "the mic was released" are different
@@ -88,9 +96,8 @@ public actor MicRecorder {
         // nothing here: Murmur records where macOS points, including Bluetooth.
         if let deviceID = AudioDevices.resolve(inputDevice) {
             var id = deviceID
-            let unit = engine.inputNode.audioUnit
-            if let unit {
-                AudioUnitSetProperty(
+            if let unit = engine.inputNode.audioUnit {
+                let status = AudioUnitSetProperty(
                     unit,
                     kAudioOutputUnitProperty_CurrentDevice,
                     kAudioUnitScope_Global,
@@ -98,7 +105,17 @@ public actor MicRecorder {
                     &id,
                     UInt32(MemoryLayout<AudioDeviceID>.size)
                 )
+                // Not thrown: an absent device already falls back rather than failing a
+                // take, and a force that failed for some other reason is no different in
+                // kind. The take proceeds on whatever the engine actually opened; this
+                // flag is how that gets surfaced instead of silently swallowed.
+                lastTakeHonouredDeviceChoice = (status == noErr)
+            } else {
+                lastTakeHonouredDeviceChoice = false
             }
+        } else {
+            // Nothing was requested, so nothing could be dishonoured.
+            lastTakeHonouredDeviceChoice = true
         }
 
         let input = engine.inputNode

@@ -22,8 +22,17 @@ struct AudioDevicesTests {
     }
 
     @Test func aSpecificDeviceResolvesWhenItExists() throws {
-        let first = try #require(AudioDevices.inputs().first)
+        let devices = AudioDevices.inputs()
+        let first = try #require(devices.first)
         #expect(AudioDevices.resolve(.specific(uid: first.uid)) == first.id)
+
+        // Resolving the first device's uid alone cannot tell apart a correct lookup from
+        // an implementation that ignores the uid and always returns the first device.
+        // A second device is what makes that distinction possible; skip when this
+        // machine doesn't have one rather than pinning its device count.
+        guard devices.count > 1 else { return }
+        let other = devices[1]
+        #expect(AudioDevices.resolve(.specific(uid: other.uid)) == other.id)
     }
 
     /// An unplugged device must fall back rather than fail a take.

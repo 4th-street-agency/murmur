@@ -55,4 +55,13 @@ struct MicRecorderReleaseTests {
             #expect(await recorder.lastTakeUsedDegradedInput == false)
         }
     }
+
+    /// With no specific device requested there is nothing to dishonour, so a take must
+    /// never report otherwise.
+    @Test func aTakeOnTheSystemDefaultAlwaysHonoursTheDeviceChoice() async {
+        let recorder = MicRecorder()
+        guard (try? await recorder.start { _ in }) != nil else { return }
+        _ = await recorder.stop()
+        #expect(await recorder.lastTakeHonouredDeviceChoice)
+    }
 }
