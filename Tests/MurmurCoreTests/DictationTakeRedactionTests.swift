@@ -34,4 +34,44 @@ struct DictationTakeRedactionTests {
         #expect(DictationTake.redactionPlaceholder.contains("redacted"))
         #expect(DictationTake.redactionPlaceholder.contains("password"))
     }
+
+    /// The guarantee has to hold for the plain initialiser too, not only the factory.
+    /// Before this was enforced here, a caller could pair the redaction placeholder with
+    /// the spoken words and it compiled and stored both.
+    @Test func theInitialiserRefusesToPairARedactionWithSpokenWords() {
+        let take = DictationTake(
+            startedAt: Date(timeIntervalSince1970: 0),
+            text: DictationTake.redactionPlaceholder,
+            rawText: "my banking password is hunter2",
+            appName: "Passwords",
+            appBundleID: "com.apple.Passwords",
+            confidence: 0.9
+        )
+        #expect(take.rawText == nil, "a redacted take must never carry the spoken words")
+    }
+
+    /// An ordinary take is untouched by the rule above.
+    @Test func anOrdinaryTakeKeepsItsRawText() {
+        let take = DictationTake(
+            startedAt: Date(timeIntervalSince1970: 0),
+            text: "Ship Murmur.",
+            rawText: "um ship murmur.",
+            appName: "TextEdit",
+            appBundleID: "com.apple.TextEdit",
+            confidence: 0.9
+        )
+        #expect(take.rawText == "um ship murmur.", "coercion must not eat legitimate raw text")
+    }
+
+    @Test func anEmptyRawTextIsStoredAsNil() {
+        let take = DictationTake(
+            startedAt: Date(timeIntervalSince1970: 0),
+            text: "Ship Murmur.",
+            rawText: "",
+            appName: "TextEdit",
+            appBundleID: "com.apple.TextEdit",
+            confidence: 0.9
+        )
+        #expect(take.rawText == nil)
+    }
 }

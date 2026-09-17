@@ -30,4 +30,16 @@ struct RawTextRenderingTests {
         #expect(entry.contains("um ship murmur."))
         #expect(entry.contains("heard:"))
     }
+
+    /// Measured, not assumed: the blockquote marker is only prepended to the interpolated
+    /// string once, so it prefixes the first line of a multi-line rawText and nothing else.
+    /// A second line lands as a bare line with no `>` of its own. This is not a claim that
+    /// the rendering is right, only a pin on what it actually does today.
+    @Test func multiLineRawTextOnlyPrefixesTheFirstLineWithTheBlockquoteMarker() {
+        let entry = DictationLogFormatter.entry(
+            for: take(text: "Ship Murmur.", rawText: "line one\nline two"))
+        #expect(entry.contains("> heard: line one"))
+        #expect(entry.contains("\nline two"))
+        #expect(!entry.contains("> line two"))
+    }
 }

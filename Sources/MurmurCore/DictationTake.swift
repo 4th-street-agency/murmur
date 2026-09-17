@@ -28,7 +28,20 @@ public struct DictationTake: Sendable, Equatable, Identifiable {
         self.id = id
         self.startedAt = startedAt
         self.text = text
-        self.rawText = rawText
+        // The redaction placeholder and the spoken words can never coexist on one take.
+        //
+        // `rawText` holds the unrefined transcript, so it is exactly the field a spoken
+        // password survives in. Murmur refuses to type into a password field, and writing
+        // those words to a Markdown file that Obsidian indexes and Git tracks would defeat
+        // that guard. Enforcing it here rather than in `redacted(_:)` alone is what makes
+        // it structural: every construction path goes through this initialiser, so the
+        // dangerous combination is not representable, however the take is built.
+        //
+        // An empty string is coerced to nil for the same reason a caller means by it:
+        // nothing changed, and only nil renders correctly.
+        let carriesRedaction = (text == Self.redactionPlaceholder)
+        let trimmedRaw = (rawText?.isEmpty == true) ? nil : rawText
+        self.rawText = carriesRedaction ? nil : trimmedRaw
         self.appName = appName
         self.appBundleID = appBundleID
         self.confidence = confidence
@@ -43,12 +56,13 @@ extension DictationTake {
 
     /// A take refused in a security context: the words are removed rather than stored.
     ///
-    /// A factory rather than a convention. Murmur declines to type into a password field,
-    /// and writing those same words to a Markdown file that Obsidian indexes and Git
-    /// tracks would defeat the guard entirely. `rawText` holds the unrefined transcript,
-    /// so it is exactly the field a spoken password would survive in. Callers cannot
-    /// build a redacted take that still carries it, because this initialiser is the only
-    /// way to make one and it does not take the words at all.
+    /// A convenience for building one, not the source of the guarantee. Murmur declines to
+    /// type into a password field, and writing those same words to a Markdown file that
+    /// Obsidian indexes and Git tracks would defeat the guard entirely. `rawText` holds the
+    /// unrefined transcript, so it is exactly the field a spoken password would survive in.
+    /// The initialiser drops `rawText` whenever `text` is the redaction placeholder, so a
+    /// redacted take carrying the spoken words is not representable through any
+    /// construction path, not merely discouraged through this one.
     public static func redacted(
         id: UUID = UUID(),
         startedAt: Date,
