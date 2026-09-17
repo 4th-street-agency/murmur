@@ -93,9 +93,15 @@ public actor MicRecorder {
         state = .running
         captured.removeAll(keepingCapacity: true)
         droppedBuffers = 0
-        // Per-take facts, cleared per take. Both are written further down, after the
-        // input format is known, so a take that fails the "no input device" guard below
-        // would otherwise still be reporting the previous take's device and route.
+        // Per-take facts, cleared per take. Both are written further down, after the input
+        // format is known, so a take that fails the "no input device" guard below would
+        // otherwise still report the previous take's device and route, and the media pauser
+        // would wait out a Bluetooth switch that never happened.
+        //
+        // Deliberately untested: reaching that guard needs `start()` to see a zero sample
+        // rate, which cannot be driven on real hardware without injecting the input format.
+        // The controller-side half of this fix, passing routeNeedsRecovery: false when a
+        // take never opened a device, is tested and does the real work.
         lastTakeUsedDegradedInput = false
         lastTakeHonouredDeviceChoice = true
 

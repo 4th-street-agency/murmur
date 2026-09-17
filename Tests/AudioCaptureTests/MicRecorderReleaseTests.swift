@@ -64,17 +64,4 @@ struct MicRecorderReleaseTests {
         _ = await recorder.stop()
         #expect(await recorder.lastTakeHonouredDeviceChoice)
     }
-
-    /// Per-take flags must not survive into the next take. A take that fails before the
-    /// device is opened would otherwise report the previous take's route, and the media
-    /// pauser would wait out a Bluetooth switch that never happened.
-    @Test func perTakeFlagsAreClearedAtTheStartOfEachTake() async {
-        let recorder = MicRecorder()
-        guard (try? await recorder.start { _ in }) != nil else { return }
-        _ = await recorder.stop()
-        // A second take starts clean regardless of what the first observed.
-        guard (try? await recorder.start { _ in }) != nil else { return }
-        #expect(await recorder.lastTakeHonouredDeviceChoice)
-        _ = await recorder.stop()
-    }
 }
