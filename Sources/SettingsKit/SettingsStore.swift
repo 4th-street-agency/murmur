@@ -30,6 +30,18 @@ public final class SettingsStore {
 
     private var file: URL { directory.appendingPathComponent("settings.json") }
 
+    /// Where the document lives. The app offers this in its menu, so the settings are
+    /// editable by hand without a settings window.
+    public var fileURL: URL { file }
+
+    /// Whether a document has been written yet.
+    ///
+    /// Checked before `load()`, which writes during migration and would otherwise make
+    /// every launch look like a first launch's opposite.
+    public var hasStoredSettings: Bool {
+        FileManager.default.fileExists(atPath: file.path)
+    }
+
     public func load() -> MurmurSettings {
         var settings = loadFromDisk() ?? MurmurSettings()
 

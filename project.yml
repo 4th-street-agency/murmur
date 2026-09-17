@@ -26,6 +26,10 @@ targets:
         product: Dictation
       - package: MurmurKit
         product: MediaControl
+      - package: MurmurKit
+        product: Refinery
+      - package: MurmurKit
+        product: SettingsKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.isaacwinters.murmur

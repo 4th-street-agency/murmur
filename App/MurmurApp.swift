@@ -3,7 +3,10 @@ import AudioCapture
 import Dictation
 import HotkeyEngine
 import MediaControl
+import MurmurCore
 import MurmurUI
+import Refinery
+import SettingsKit
 import SpeechCore
 import SwiftUI
 import TextInjection
@@ -40,8 +43,20 @@ private struct MenuContent: View {
             get: { delegate.pausesMedia },
             set: { delegate.pausesMedia = $0 }
         ))
+        if let device = AudioDevices.current() {
+            // Named rather than silently tolerated. A Bluetooth mic in its hands-free
+            // profile transcribes noticeably worse, and the cause is invisible otherwise.
+            if AudioDevices.isDegraded(sampleRate: device.sampleRate) {
+                Text("Microphone: \(device.name) (low quality mode)")
+            } else {
+                Text("Microphone: \(device.name)")
+            }
+        }
         Button("Open vault folder") {
             NSWorkspace.shared.open(DictationSettings.defaultVaultRoot)
+        }
+        Button("Reveal settings file") {
+            NSWorkspace.shared.activateFileViewerSelecting([delegate.settingsFileURL])
         }
         Divider()
         Button("Quit") { NSApplication.shared.terminate(nil) }
@@ -55,6 +70,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var controller: DictationController?
     private var permissionPoll: Timer?
     private let settings = DictationSettings()
+    private let store: SettingsStore
+    private var stored: MurmurSettings
+
+    /// Where the settings document lives, for the menu item that reveals it.
+    var settingsFileURL: URL { store.fileURL }
 
     /// What the menu bar says about itself. A dictation app that silently does nothing is
     /// indistinguishable from a broken one, so the menu always states the real situation.
@@ -64,16 +84,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// the pauser, so flipping it mid-take still lets a resume that is already owed run.
     @Published var pausesMedia: Bool {
         didSet {
-            UserDefaults.standard.set(
-                pausesMedia, forKey: DictationSettings.pausesMediaDefaultsKey)
+            stored.pausesMediaDuringDictation = pausesMedia
+            try? store.save(stored)
         }
     }
 
     override init() {
-        let defaults = UserDefaults.standard
-        // `bool(forKey:)` cannot tell "off" from "never set", and this defaults to on.
-        pausesMedia = defaults.object(forKey: DictationSettings.pausesMediaDefaultsKey) as? Bool
-            ?? true
+        let store = SettingsStore()
+        // Asked before `load()`, which writes during migration and would make the file
+        // exist by the time we looked.
+        let isFirstLaunch = !store.hasStoredSettings
+        var loaded = store.load()
+
+        if isFirstLaunch {
+            // Something to see on the first take rather than an empty vocabulary. These
+            // are the terms the real vault actually got wrong: every take wrote "murmur"
+            // in lowercase. Edit or delete them in the settings file.
+            loaded.refinery.vocabulary = [
+                VocabularyEntry(spoken: "murmur", written: "Murmur"),
+                VocabularyEntry(spoken: "four th street", written: "4th Street"),
+                VocabularyEntry(spoken: "parakeet", written: "Parakeet"),
+            ]
+            try? store.save(loaded)
+        }
+
+        self.store = store
+        self.stored = loaded
+        self.pausesMedia = loaded.pausesMediaDuringDictation
         super.init()
     }
 
@@ -101,13 +138,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
         let transcriber = ParakeetTranscriber(version: .englishOnly)
         let blocked = settings.blockedBundleIDs
+        let refinery = Refinery(
+            settings: stored.refinery,
+            normalizer: FluidAudioNormalizer()
+        )
 
         let controller = DictationController(
             transcriber: transcriber,
-            recorder: MicRecorder(),
+            recorder: MicRecorder(inputDevice: stored.inputDevice),
             injector: CGEventInjector(),
             writer: VaultWriter(root: settings.vaultRoot),
             pill: PillPanel(),
+            refinery: refinery,
             mediaPauser: SystemMediaPauser(isEnabled: { [weak self] in self?.pausesMedia ?? false }),
             contextProvider: { CGEventInjector.currentContext(blockedBundleIDs: blocked) },
             appNameProvider: {
