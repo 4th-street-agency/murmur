@@ -97,7 +97,9 @@ public final class DictationController {
             }
         } catch {
             captureStartedAt = nil
-            mediaPauser?.resumeAfterCapture(routeNeedsRecovery: await recorder.usedDegradedInput)
+            // No device was opened, so no Bluetooth route switched and there is nothing
+            // to wait for.
+            mediaPauser?.resumeAfterCapture(routeNeedsRecovery: false)
             await settle(.error(message: "Could not start the microphone.", text: nil))
         }
     }

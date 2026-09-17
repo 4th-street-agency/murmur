@@ -59,8 +59,9 @@ public actor MicRecorder {
     /// menu and by the media pauser, which only needs its recovery delay in that case.
     public private(set) var lastTakeUsedDegradedInput = false
 
-    /// `DictationRecording` conformance: lets the controller ask whether the route needs
-    /// its resume delay without knowing anything about CoreAudio or sample rates.
+    /// Same bit as `lastTakeUsedDegradedInput`, under the name `DictationRecording` asks
+    /// for: lets the controller ask whether the route needs its resume delay without
+    /// knowing anything about CoreAudio or sample rates.
     public var usedDegradedInput: Bool { lastTakeUsedDegradedInput }
 
     /// Whether the last take actually recorded on the device the user chose.
@@ -92,6 +93,11 @@ public actor MicRecorder {
         state = .running
         captured.removeAll(keepingCapacity: true)
         droppedBuffers = 0
+        // Per-take facts, cleared per take. Both are written further down, after the
+        // input format is known, so a take that fails the "no input device" guard below
+        // would otherwise still be reporting the previous take's device and route.
+        lastTakeUsedDegradedInput = false
+        lastTakeHonouredDeviceChoice = true
 
         let engine = AVAudioEngine()
         self.engine = engine

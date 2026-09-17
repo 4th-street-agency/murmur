@@ -343,8 +343,15 @@ private func makeController(
 @MainActor
 private final class SpyPauser: MediaPausing {
     private(set) var events: [String] = []
+    /// The flag each `resumeAfterCapture` call was made with, in call order, alongside
+    /// `events` rather than folded into it, so existing `events == [...]` assertions
+    /// keep working unchanged.
+    private(set) var resumeRouteNeedsRecovery: [Bool] = []
     func pauseForCapture() { events.append("pause") }
-    func resumeAfterCapture(routeNeedsRecovery: Bool) { events.append("resume") }
+    func resumeAfterCapture(routeNeedsRecovery: Bool) {
+        events.append("resume")
+        resumeRouteNeedsRecovery.append(routeNeedsRecovery)
+    }
 
     /// Media must never be left paused after a take, whichever way the take ended.
     var isBalanced: Bool { events.count.isMultiple(of: 2) && events.last != "pause" }
@@ -400,6 +407,19 @@ struct MediaPausingTests {
         let (controller, pauser) = makePausingController(recorder: recorder)
         await controller.handle(.beginHold)
         #expect(pauser.events == ["pause", "resume"], "a failed start must not strand paused music")
+    }
+
+    /// No device was opened on this path, so no Bluetooth route switched. The flag on the
+    /// recorder is deliberately set true here, to prove the controller does not read it on
+    /// this path rather than only happening to pass false because nothing else set it.
+    @Test func aFailedStartResumesWithoutClaimingTheRouteNeedsRecovery() async {
+        let recorder = SpyRecorder()
+        recorder.errorToThrow = .captureFailed(reason: "no microphone")
+        recorder.usedDegradedInputValue = true
+        let (controller, pauser) = makePausingController(recorder: recorder)
+        await controller.handle(.beginHold)
+        #expect(pauser.resumeRouteNeedsRecovery == [false],
+                "no device was opened, so there is nothing to wait for")
     }
 
     @Test func aTakeThatFailsToTranscribePutsTheMusicBack() async {
