@@ -18,9 +18,10 @@ public enum DictationLogFormatter {
         formatter.dateFormat = "HH:mm"
         let time = formatter.string(from: take.startedAt)
         let suffix = take.wasInserted ? "" : " (not inserted)"
+        let heard = take.rawText.map { "\n\n> heard: \($0)" } ?? ""
         return """
         ## \(time) · \(take.appName)\(suffix)
-        \(take.text)
+        \(take.text)\(heard)
 
 
         """
