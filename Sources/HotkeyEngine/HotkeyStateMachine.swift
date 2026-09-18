@@ -14,6 +14,9 @@ public enum HotkeyAction: Sendable, Equatable {
     case none
     /// Schedule a `.thresholdElapsed` input after the hold threshold.
     case armThreshold
+    /// A press that was being waited on turned out not to be a hold: it was a tap, part of
+    /// a chord, or escaped. Anything started in anticipation has to be thrown away.
+    case abandon
     case beginHold
     case beginLatch
     case commit
@@ -69,16 +72,16 @@ public struct HotkeyStateMachine: Sendable {
 
         case (.pending, .otherKeyDown):
             state = .abandoned
-            return .none
+            return .abandon
 
         case (.pending, .keyUp(let now)):
             state = .idle
             lastReleaseAt = now
-            return .none
+            return .abandon
 
         case (.pending, .escapePressed):
             state = .abandoned
-            return .none
+            return .abandon
 
         case (.abandoned, .keyUp):
             state = .idle

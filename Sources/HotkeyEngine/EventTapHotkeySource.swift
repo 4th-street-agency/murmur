@@ -137,6 +137,13 @@ public final class EventTapHotkeySource: @unchecked Sendable {
             return
         case .armThreshold:
             scheduleThreshold()
+            // Forwarded as well as scheduled. Opening the microphone takes longer than the
+            // wait itself, so the wait is the only free moment to do it in.
+            onAction(action)
+        case .abandon:
+            thresholdWorkItem?.cancel()
+            thresholdWorkItem = nil
+            onAction(action)
         case .beginHold, .beginLatch, .commit, .cancel:
             thresholdWorkItem?.cancel()
             thresholdWorkItem = nil

@@ -38,6 +38,16 @@ public final class DictationController {
     private let recoverableDisplaySeconds: TimeInterval
 
     private var captureStartedAt: Date?
+    /// The microphone is open in anticipation of a hold, before it is known to be one.
+    ///
+    /// Opening it takes about 575ms, most of that inside `engine.start()`, while the hold
+    /// threshold that decides whether this is dictation at all is 250ms. Waiting for the
+    /// second before beginning the first makes the two costs add up. Doing them at once
+    /// hides the shorter inside the longer, and the audio captured during the wait is kept
+    /// rather than discarded, so the first word is not clipped either.
+    private var prerolling = false
+    /// When audio actually started flowing, which is earlier than the take is confirmed.
+    private var audioStartedAt: Date?
     private var hideTask: Task<Void, Never>?
 
     public init(
@@ -73,23 +83,61 @@ public final class DictationController {
         case .commit:     await commitCapture()
         case .cancel:     await cancelCapture()
         case .none:       break
-        case .armThreshold:
-            // Handled inside EventTapHotkeySource, which schedules the threshold and never
-            // forwards this case. Listed so the switch stays exhaustive: if a later action is
-            // added and genuinely needs the controller, the compiler will say so here.
-            break
+        case .armThreshold: await beginPreroll()
+        case .abandon:      await discardPreroll()
         }
+    }
+
+    /// Opens the microphone while the hold threshold is still running.
+    ///
+    /// Failure here is not reported. Nothing has been asked for yet, and `beginCapture`
+    /// will try again and surface the problem properly if it also fails.
+    private func beginPreroll() async {
+        guard captureStartedAt == nil, !prerolling else { return }
+        prerolling = true
+        audioStartedAt = Date()
+        do {
+            let pill = self.pill
+            try await recorder.start { level in
+                Task { @MainActor in pill?.updateLevel(level) }
+            }
+        } catch {
+            prerolling = false
+            audioStartedAt = nil
+        }
+    }
+
+    /// The press turned out to be a tap, a chord, or escaped.
+    ///
+    /// Without this the microphone opened by a pre-roll would stay open forever, because
+    /// the state machine returns silently to idle on all three.
+    private func discardPreroll() async {
+        guard prerolling, captureStartedAt == nil else { return }
+        prerolling = false
+        audioStartedAt = nil
+        _ = await recorder.stop()
     }
 
     private func beginCapture(state: PillState) async {
         guard captureStartedAt == nil else { return }
         hideTask?.cancel()
-        captureStartedAt = Date()
+        // Dated from when audio began, not from when the hold was confirmed, so the take
+        // covers what was actually recorded and its duration is the length of the audio.
+        captureStartedAt = audioStartedAt ?? Date()
         pill?.show(state)
         // Before the recorder opens the input, not after. Asking what is playing while our
         // own capture is running invites the microphone into the answer, and the music
         // should stop as the user starts speaking rather than a beat later.
         mediaPauser?.pauseForCapture()
+
+        // Already running from the pre-roll, and restarting would throw away the audio
+        // recorded during the wait along with the first word in it.
+        if prerolling {
+            prerolling = false
+            return
+        }
+
+        audioStartedAt = Date()
         do {
             let pill = self.pill
             try await recorder.start { level in
@@ -97,6 +145,7 @@ public final class DictationController {
             }
         } catch {
             captureStartedAt = nil
+            audioStartedAt = nil
             // No device was opened, so no Bluetooth route switched and there is nothing
             // to wait for.
             mediaPauser?.resumeAfterCapture(routeNeedsRecovery: false)
@@ -110,6 +159,7 @@ public final class DictationController {
         // per hotkey event and is reentrant, so a press arriving during the drain would
         // otherwise see a take still in progress and be silently dropped.
         captureStartedAt = nil
+        audioStartedAt = nil
         _ = await recorder.stop()
         mediaPauser?.resumeAfterCapture(routeNeedsRecovery: await recorder.usedDegradedInput)
         pill?.show(.hidden)
@@ -118,6 +168,7 @@ public final class DictationController {
     private func commitCapture() async {
         guard let startedAt = captureStartedAt else { return }
         captureStartedAt = nil
+        audioStartedAt = nil
 
         let samples = await recorder.stop()
         // Resumed here rather than at the end of the take: the user has stopped speaking,

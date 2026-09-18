@@ -322,13 +322,45 @@ private func makeController(
 }
 
 @MainActor
-@Test func armThresholdDoesNothingAtTheController() async {
+@Test func armThresholdOpensTheMicrophoneBeforeTheHoldIsConfirmed() async {
+    let (controller, _, recorder, _) = makeController()
+    await controller.handle(.armThreshold)
+    // Opening the microphone costs about 575ms and the hold threshold is 250ms. Waiting
+    // for the second before starting the first makes them add up.
+    #expect(recorder.startCount == 1)
+
+    await controller.handle(.beginHold)
+    // Confirming the hold must not restart it: that would throw away the audio recorded
+    // during the wait, and the first word with it.
+    #expect(recorder.startCount == 1)
+}
+
+/// A press that turns out to be a tap, a chord, or an escape leaves a microphone open
+/// unless something closes it. The state machine used to return silently in all three
+/// cases, which is why it now says `.abandon` instead.
+@MainActor
+@Test func abandoningAPendingPressClosesTheMicrophone() async {
+    let (controller, _, recorder, _) = makeController()
+    await controller.handle(.armThreshold)
+    #expect(recorder.startCount == 1)
+
+    await controller.handle(.abandon)
+    #expect(recorder.stopCount == 1)
+
+    // And nothing was written: the words were never asked for.
+    await controller.handle(.abandon)
+    #expect(recorder.stopCount == 1)
+}
+
+@MainActor
+@Test func aTakeStartedFromAPrerollStillCommitsNormally() async {
     let (controller, injector, recorder, writer) = makeController()
     await controller.handle(.armThreshold)
-    #expect(recorder.startCount == 0)
-    #expect(recorder.stopCount == 0)
-    #expect(injector.injected.isEmpty)
-    #expect(writer.written.isEmpty)
+    await controller.handle(.beginHold)
+    await controller.handle(.commit)
+    #expect(recorder.startCount == 1)
+    #expect(injector.injected == ["On my way."])
+    #expect(writer.written.count == 1)
 }
 
 @MainActor

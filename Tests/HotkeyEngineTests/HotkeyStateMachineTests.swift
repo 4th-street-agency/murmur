@@ -25,7 +25,9 @@ private func machine() -> HotkeyStateMachine {
 @Test func releasingBeforeTheThresholdProducesNoTake() {
     var m = machine()
     _ = m.handle(.keyDown(at: at(0)))
-    #expect(m.handle(.keyUp(at: at(0.1))) == .none)
+    // .abandon rather than .none: the microphone was opened in anticipation of a hold
+    // and something has to tell the controller to close it again.
+    #expect(m.handle(.keyUp(at: at(0.1))) == .abandon)
 }
 
 @Test func releasingAfterTheThresholdCommits() {
@@ -40,7 +42,7 @@ private func machine() -> HotkeyStateMachine {
 @Test func anotherKeyBeforeTheThresholdAbandonsTheTake() {
     var m = machine()
     _ = m.handle(.keyDown(at: at(0)))
-    #expect(m.handle(.otherKeyDown(at: at(0.05))) == .none)
+    #expect(m.handle(.otherKeyDown(at: at(0.05))) == .abandon)
 }
 
 @Test func aChordDoesNotCaptureEvenIfTheThresholdFiresLate() {
@@ -126,7 +128,7 @@ private func machine() -> HotkeyStateMachine {
 @Test func escapeBeforeTheThresholdCancelsNothingButDisarms() {
     var m = machine()
     _ = m.handle(.keyDown(at: at(0)))
-    #expect(m.handle(.escapePressed) == .none)
+    #expect(m.handle(.escapePressed) == .abandon)
     #expect(m.handle(.thresholdElapsed(at: at(0.25))) == .none)
 }
 
