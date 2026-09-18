@@ -15,6 +15,13 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
     public var hasCompletedSetup: Bool
     /// Starting shapes for a note, editable by the user.
     public var noteTemplates: [NoteTemplate]
+    /// What the app knows about each vault folder beyond its existence.
+    ///
+    /// Optional because the synthesised decoder demands every non-optional key, and a
+    /// settings file written before folders existed has none. Decoding that file would
+    /// throw, and an unreadable settings file falls back to defaults, which would quietly
+    /// reset every preference the user had set. Read it through `folders`.
+    public var noteFolders: [NoteFolder]?
     public var remindsBeforeMeetings: Bool
     public var reminderMinutesBefore: Int
     /// Start Murmur when the Mac starts. Reconciled with the system at every launch, so
@@ -29,6 +36,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         recordsMicrophoneInNotes: Bool = true,
         hasCompletedSetup: Bool = false,
         noteTemplates: [NoteTemplate] = NoteTemplate.defaults,
+        noteFolders: [NoteFolder]? = nil,
         remindsBeforeMeetings: Bool = true,
         reminderMinutesBefore: Int = 5,
         launchesAtLogin: Bool = false
@@ -40,8 +48,20 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         self.recordsMicrophoneInNotes = recordsMicrophoneInNotes
         self.hasCompletedSetup = hasCompletedSetup
         self.noteTemplates = noteTemplates
+        self.noteFolders = noteFolders
         self.remindsBeforeMeetings = remindsBeforeMeetings
         self.reminderMinutesBefore = reminderMinutesBefore
         self.launchesAtLogin = launchesAtLogin
+    }
+
+    /// Folder details, with the absent case flattened away for callers.
+    public var folders: [NoteFolder] {
+        get { noteFolders ?? [] }
+        set { noteFolders = newValue }
+    }
+
+    /// What is known about one folder, or a plain default when it was made in Finder.
+    public func folder(named name: String) -> NoteFolder {
+        folders.first { $0.name == name } ?? NoteFolder(name: name)
     }
 }

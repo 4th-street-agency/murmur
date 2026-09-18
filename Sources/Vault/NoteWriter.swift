@@ -11,19 +11,54 @@ public struct Note: Sendable, Equatable {
     public var transcript: String
     /// The finished deliverable, written from the thoughts and the transcript together.
     public var summary: String
+    /// Free-form labels, stored in the note's own front matter so they travel with the
+    /// file rather than living in a database this app would have to be running to read.
+    public var tags: [String]
+    /// The subfolder this note sits in, or nil when it sits loose in the vault. Derived
+    /// from where the file actually is, never from its contents, so a note dragged
+    /// between folders in Finder is in the folder Finder says it is in.
+    public var folder: String?
+    /// Where this note was last read from or written to.
+    ///
+    /// Kept so a retitle or a move can delete the file it came from. Without it the
+    /// filename, which is built from the title, would fork on every rename and the vault
+    /// would accumulate a copy of the note under each name it ever had.
+    public var fileURL: URL?
 
     public init(
         title: String = "",
         startedAt: Date = Date(),
         thoughts: String = "",
         transcript: String = "",
-        summary: String = ""
+        summary: String = "",
+        tags: [String] = [],
+        folder: String? = nil,
+        fileURL: URL? = nil
     ) {
         self.title = title
         self.startedAt = startedAt
         self.thoughts = thoughts
         self.transcript = transcript
         self.summary = summary
+        self.tags = tags
+        self.folder = folder
+        self.fileURL = fileURL
+    }
+
+    /// Whether there is anything here worth writing to disk.
+    ///
+    /// Autosave asks this before it writes: a note opened and abandoned without a
+    /// keystroke should leave nothing behind.
+    public var hasContent: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !thoughts.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !transcript.isEmpty
+            || !summary.isEmpty
+    }
+
+    /// Everything a search should look through, lowercased once.
+    public var searchText: String {
+        ([title, thoughts, transcript, summary] + tags).joined(separator: "\n").lowercased()
     }
 
     /// What the file is called when the note has no title yet.
@@ -54,9 +89,15 @@ public actor NoteWriter {
         day.calendar = Calendar(identifier: .gregorian)
         day.dateFormat = "yyyy-MM-dd-HHmm"
         let stamp = day.string(from: note.startedAt)
-        return root
-            .appendingPathComponent("notes", isDirectory: true)
-            .appendingPathComponent("\(stamp)-\(Self.slug(note.displayTitle)).md")
+        var directory = notesRoot
+        if let folder = note.folder, !folder.isEmpty {
+            directory = directory.appendingPathComponent(folder, isDirectory: true)
+        }
+        return directory.appendingPathComponent("\(stamp)-\(Self.slug(note.displayTitle)).md")
+    }
+
+    public nonisolated var notesRoot: URL {
+        root.appendingPathComponent("notes", isDirectory: true)
     }
 
     @discardableResult
@@ -76,18 +117,77 @@ public actor NoteWriter {
         } catch {
             throw MurmurError.vaultUnavailable(reason: error.localizedDescription)
         }
+        // The filename is built from the title and the folder, so retitling a note or
+        // moving it computes a different path. Without this the old file stays where it
+        // was and the note appears twice in the list, once under each name it has held.
+        if let previous = note.fileURL, previous.standardizedFileURL != file.standardizedFileURL {
+            try? FileManager.default.removeItem(at: previous)
+        }
         return file
     }
 
-    /// Every saved note, newest first.
+    /// The vault's folders, by the only definition that survives being edited elsewhere:
+    /// a directory inside `notes`.
+    public func folderNames() -> [String] {
+        let entries = (try? FileManager.default.contentsOfDirectory(
+            at: notesRoot, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        return entries
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .map(\.lastPathComponent)
+            .filter { !$0.hasPrefix(".") }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// Creates a folder and returns the name it actually got on disk.
+    @discardableResult
+    public func createFolder(named raw: String) throws -> String {
+        let name = Self.folderName(raw)
+        do {
+            try FileManager.default.createDirectory(
+                at: notesRoot.appendingPathComponent(name, isDirectory: true),
+                withIntermediateDirectories: true)
+        } catch {
+            throw MurmurError.vaultUnavailable(reason: error.localizedDescription)
+        }
+        return name
+    }
+
+    /// A directory name that is readable in Finder rather than slugged.
+    ///
+    /// A folder is something the user named and will see in their own file browser, so
+    /// "Client work" stays "Client work". Only the two characters a path cannot carry are
+    /// replaced.
+    public nonisolated static func folderName(_ raw: String) -> String {
+        let cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        return cleaned.isEmpty ? "Folder" : String(cleaned.prefix(60))
+    }
+
+    /// Every saved note, newest first, from the vault root and one level of folders.
+    ///
+    /// One level deep on purpose. A folder is a shelf, not a filing cabinet, and a
+    /// recursive walk would let a synced vault with a deep tree in it turn opening the
+    /// app into a disk crawl.
     public func list() -> [Note] {
-        let folder = root.appendingPathComponent("notes", isDirectory: true)
+        var out = notes(in: notesRoot, folder: nil)
+        for name in folderNames() {
+            out += notes(in: notesRoot.appendingPathComponent(name, isDirectory: true), folder: name)
+        }
+        return out.sorted { $0.startedAt > $1.startedAt }
+    }
+
+    private func notes(in directory: URL, folder: String?) -> [Note] {
         let files = (try? FileManager.default.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: nil)) ?? []
-        return files
-            .filter { $0.pathExtension == "md" }
-            .compactMap { Self.parse((try? String(contentsOf: $0, encoding: .utf8)) ?? "") }
-            .sorted { $0.startedAt > $1.startedAt }
+            at: directory, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "md" }.compactMap { file in
+            guard var note = Self.parse((try? String(contentsOf: file, encoding: .utf8)) ?? "")
+            else { return nil }
+            note.folder = folder
+            note.fileURL = file
+            return note
+        }
     }
 
     /// Reads a note back from its Markdown, so what was saved is what reopens.
@@ -105,6 +205,7 @@ public actor NoteWriter {
             if line.hasPrefix("date: ") {
                 note.startedAt = ISO8601DateFormatter().date(from: String(line.dropFirst(6))) ?? Date()
             }
+            if line.hasPrefix("tags: ") { note.tags = Self.tags(from: String(line.dropFirst(6))) }
             index += 1
         }
         var section = ""
@@ -134,11 +235,15 @@ public actor NoteWriter {
 
     public static func markdown(for note: Note) -> String {
         let stamp = ISO8601DateFormatter().string(from: note.startedAt)
-        var out = """
+        var front = """
         ---
         type: note
         title: \(note.displayTitle)
         date: \(stamp)
+        """
+        if !note.tags.isEmpty { front += "\ntags: " + note.tags.joined(separator: ", ") }
+        var out = front + """
+
         ---
 
         # \(note.displayTitle)
@@ -154,6 +259,17 @@ public actor NoteWriter {
             out += "\n## Transcript\n\n\(note.transcript)\n"
         }
         return out
+    }
+
+    /// Splits a front-matter tag list, dropping blanks and a leading hash.
+    ///
+    /// The hash is tolerated because a vault shared with Obsidian will have `#client` in
+    /// it, and a tag that reads the same to a person should match the same here.
+    public nonisolated static func tags(from raw: String) -> [String] {
+        raw.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .map { $0.hasPrefix("#") ? String($0.dropFirst()) : $0 }
+            .filter { !$0.isEmpty }
     }
 
     /// A filename-safe version of the title.

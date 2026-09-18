@@ -4,19 +4,52 @@ import Dictation
 import Intelligence
 import MurmurCore
 import MurmurCore
+import SettingsKit
 import SpeechCore
 import SwiftUI
 import Vault
+
+/// What the note is doing right now.
+///
+/// This replaced a free-text status line in the footer. A sentence in the corner that
+/// changed a dozen ways was read as a label and ignored, so the state moved onto the
+/// record button, which is the control it describes and the thing already being looked at.
+enum NotePhase: Equatable {
+    case idle
+    case recording
+    case transcribing
+    case summarising
+
+    /// The record button's label.
+    var label: String {
+        switch self {
+        case .idle: "Start"
+        case .recording: "Recording"
+        case .transcribing: "Transcribing\u{2026}"
+        case .summarising: "Summarising\u{2026}"
+        }
+    }
+
+    /// Whether pressing the button now means anything.
+    var acceptsPress: Bool { self == .idle || self == .recording }
+}
 
 /// Drives one note: the text you type, and the audio this Mac hears.
 @MainActor
 final class NotetakerModel: ObservableObject {
     @Published var note = Note()
     @Published private(set) var notes: [Note] = []
+    @Published private(set) var folders: [String] = []
     @Published var isEditing = false
-    @Published private(set) var isRecording = false
-    @Published private(set) var status = "Ready"
+    @Published private(set) var phase: NotePhase = .idle
+    /// Something went wrong and the user has to be told. Nil the rest of the time.
+    ///
+    /// Separate from `phase` because a failure is not a state the note is in, it is an
+    /// event that happened to it, and it has to survive the phase returning to idle.
+    @Published var problem: String?
     @Published private(set) var level: Float = 0
+
+    var isRecording: Bool { phase == .recording }
 
     /// Set from settings, so a changed folder or microphone choice applies to the next
     /// recording without relaunching the app.
@@ -37,6 +70,8 @@ final class NotetakerModel: ObservableObject {
     /// point of having recorded it. A note you started by hand does not: you may be mid
     /// thought, and writing over it uninvited would be presumptuous.
     private var startedFromMeeting = false
+    /// The pending autosave, cancelled and replaced on every keystroke.
+    private var autosave: Task<Void, Never>?
 
     private var recorder: SystemAudioRecorder?
     private let transcriber: Transcriber
@@ -50,14 +85,18 @@ final class NotetakerModel: ObservableObject {
 
     func refresh() {
         let writer = self.writer
-        Task { notes = await writer.list() }
+        Task {
+            notes = await writer.list()
+            folders = await writer.folderNames()
+        }
     }
 
-    func newNote(template: NoteTemplate? = nil) {
-        note = Note(thoughts: template?.body ?? "")
+    func newNote(template: NoteTemplate? = nil, folder: String? = nil, tags: [String] = []) {
+        note = Note(thoughts: template?.body ?? "", tags: tags, folder: folder)
         startedFromMeeting = false
         isEditing = true
-        status = "Ready"
+        phase = .idle
+        problem = nil
     }
 
     /// Begins a note for a meeting, titled and stamped with who is in it.
@@ -74,7 +113,8 @@ final class NotetakerModel: ObservableObject {
         note = seeded
         startedFromMeeting = true
         isEditing = true
-        status = "Started from your calendar"
+        phase = .idle
+        problem = nil
     }
 
     func open(_ note: Note) {
@@ -82,10 +122,42 @@ final class NotetakerModel: ObservableObject {
         self.note = note
         startedFromMeeting = false
         isEditing = true
-        status = "Opened"
+        phase = .idle
+        problem = nil
     }
 
+    /// Leaves the note, writing it first. Called by the back button and by closing.
+    func closeNote() {
+        autosave?.cancel()
+        if note.hasContent { save() }
+        isEditing = false
+    }
+
+    // MARK: - Folders
+
+    @discardableResult
+    func createFolder(named raw: String) async -> String? {
+        let writer = self.writer
+        do {
+            let name = try await writer.createFolder(named: raw)
+            refresh()
+            return name
+        } catch {
+            problem = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Moves the open note into a folder, or out of all of them when given nil.
+    func move(to folder: String?) {
+        note.folder = folder
+        save()
+    }
+
+    // MARK: - Recording
+
     func toggleRecording() {
+        guard phase.acceptsPress else { return }
         Task { isRecording ? await stop() : await start() }
     }
 
@@ -93,40 +165,39 @@ final class NotetakerModel: ObservableObject {
         let recorder = SystemAudioRecorder(includesMicrophone: includesMicrophone)
         self.recorder = recorder
         do {
+            problem = nil
             try await recorder.start { [weak self] level in
                 Task { @MainActor in self?.level = level }
             }
-            isRecording = true
-            status = includesMicrophone
-                ? "Recording this device and your microphone"
-                : "Recording this device's audio"
+            phase = .recording
         } catch {
             self.recorder = nil
-            status = "Could not start recording. \(error.localizedDescription)"
+            phase = .idle
+            problem = "Could not start recording. \(error.localizedDescription)"
         }
     }
 
     private func stop() async {
-        isRecording = false
         level = 0
-        status = "Transcribing…"
-        guard let recorder else { return }
+        phase = .transcribing
+        guard let recorder else { phase = .idle; return }
         let samples = await recorder.stop()
         self.recorder = nil
 
         guard !samples.isEmpty else {
-            status = "Nothing was captured. Was anything playing?"
+            phase = .idle
+            problem = "Nothing was captured. Was anything playing?"
             return
         }
         do {
             let result = try await transcriber.transcribe(samples)
             let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty {
-                status = "Captured audio, but no speech was recognised."
+                problem = "Captured audio, but no speech was recognised."
             } else {
                 // Appended, not replaced: one note can hold several recorded stretches.
                 note.transcript += note.transcript.isEmpty ? text : "\n\n\(text)"
-                status = "Transcribed \(Int(samples.duration)) seconds"
+                phase = .idle
                 save()
                 if startedFromMeeting, summarizer.isAvailable {
                     generateSummary()
@@ -134,10 +205,13 @@ final class NotetakerModel: ObservableObject {
                 }
             }
         } catch {
-            status = "Could not transcribe. \(error.localizedDescription)"
+            problem = "Could not transcribe. \(error.localizedDescription)"
         }
+        phase = .idle
         save()
     }
+
+    // MARK: - Summary
 
     var canSummarise: Bool {
         !isSummarising
@@ -156,7 +230,7 @@ final class NotetakerModel: ObservableObject {
     func generateSummary() {
         guard canSummarise else { return }
         isSummarising = true
-        status = "Writing the summary…"
+        phase = .summarising
         let note = self.note
         Task {
             do {
@@ -166,44 +240,63 @@ final class NotetakerModel: ObservableObject {
                     transcript: note.transcript
                 )
                 self.note.summary = summary
-                status = "Summary ready"
                 save()
             } catch {
-                status = error.localizedDescription
+                problem = error.localizedDescription
             }
             isSummarising = false
+            phase = .idle
+        }
+    }
+
+    // MARK: - Saving
+
+    /// Schedules a save for shortly after the typing stops.
+    ///
+    /// Debounced rather than written per keystroke: the note is one file rewritten whole,
+    /// and a save on every character would rewrite it a few hundred times a minute for no
+    /// benefit. Cancelled and replaced each time, so the write happens once the user
+    /// pauses, and `closeNote` forces it rather than waiting.
+    func noteEdited() {
+        autosave?.cancel()
+        guard note.hasContent else { return }
+        autosave = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            self?.save()
         }
     }
 
     func save() {
-        let note = self.note
+        let saving = self.note
         let writer = self.writer
         Task {
             do {
-                _ = try await writer.save(note)
-                if !isRecording { status = "Saved" }
+                let url = try await writer.save(saving)
+                // Only if the user has not moved on to a different note in the meantime.
+                if self.note.startedAt == saving.startedAt, self.note.fileURL != url {
+                    self.note.fileURL = url
+                }
                 refresh()
             } catch {
-                status = "Could not save. \(error.localizedDescription)"
+                problem = "Could not save. \(error.localizedDescription)"
             }
         }
-    }
-
-    func reveal() {
-        NSWorkspace.shared.activateFileViewerSelecting([writer.url(for: note)])
     }
 }
 
 struct NotetakerPane: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var model: NotetakerModel
+    /// Which folder is being looked inside, or nil for the whole vault.
+    @State private var openFolder: String?
 
     var body: some View {
         Group {
             if model.isEditing {
-                NoteDetail(model: model)
+                NoteDetail(settings: settings, model: model)
             } else {
-                NoteList(settings: settings, model: model)
+                NoteList(settings: settings, model: model, openFolder: $openFolder)
             }
         }
         .onAppear {
@@ -223,43 +316,113 @@ struct NotetakerPane: View {
 private struct NoteList: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var model: NotetakerModel
+    @Binding var openFolder: String?
+    @State private var query = ""
+    @State private var makingFolder = false
 
     var body: some View {
         PaneCanvas {
-            PaneHeader(title: "Notetaker") {
-                // A menu rather than a button: choosing the shape of a note is a decision
-                // worth making before the meeting starts, not while someone is talking.
-                Menu {
-                    ForEach(settings.document.noteTemplates) { template in
-                        Button(template.name) { model.newNote(template: template) }
-                    }
-                } label: {
-                    Label("New note", systemImage: "plus")
-                } primaryAction: {
-                    model.newNote(template: NoteTemplate.blank)
-                }
-                .menuStyle(.button)
-                .buttonStyle(PrimaryPill())
-                .menuIndicator(.visible)
-                .fixedSize()
+            if let folder = openFolder {
+                folderHeader(folder)
+            } else {
+                PaneHeader(title: "Notetaker") { newNoteMenu }
             }
 
-            if model.notes.isEmpty {
-                Text("No notes yet. Start one, or open a meeting from your calendar.")
-                    .font(.callout).foregroundStyle(.tertiary)
-            } else {
-                ForEach(grouped, id: \.0) { day, notes in
-                    Text(day.uppercased())
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
-                    BorderedList {
-                        ForEach(Array(notes.enumerated()), id: \.element.startedAt) { index, note in
-                            VStack(spacing: 0) {
-                                NoteRow(note: note) { model.open(note) }
-                                if index < notes.count - 1 {
-                                    Rectangle().fill(Theme.hairline).frame(height: 1)
-                                }
+            SearchField(query: $query, placeholder: placeholder)
+
+            // Folders belong to the vault, not to a search result, so the row stays put
+            // while a query narrows the notes underneath it.
+            if openFolder == nil {
+                FolderRow(
+                    folders: model.folders,
+                    settings: settings,
+                    counts: counts,
+                    open: { openFolder = $0 },
+                    create: { makingFolder = true }
+                )
+            }
+
+            notesSection
+        }
+        .sheet(isPresented: $makingFolder) {
+            NewFolderSheet(settings: settings, model: model) { name in
+                openFolder = name
+            }
+        }
+    }
+
+    private var newNoteMenu: some View {
+        // A menu rather than a button: choosing the shape of a note is a decision
+        // worth making before the meeting starts, not while someone is talking.
+        Menu {
+            ForEach(settings.document.noteTemplates) { template in
+                Button(template.name) { start(template) }
+            }
+        } label: {
+            Label("New note", systemImage: "plus")
+        } primaryAction: {
+            start(NoteTemplate.blank)
+        }
+        .menuStyle(.button)
+        .buttonStyle(PrimaryPill())
+        .menuIndicator(.visible)
+        .fixedSize()
+    }
+
+    /// A note started inside a folder is filed there, and picks up that folder's tags.
+    /// Filing is the reason the folder was made, so it should not need a second step.
+    private func start(_ template: NoteTemplate) {
+        guard let folder = openFolder else {
+            model.newNote(template: template)
+            return
+        }
+        model.newNote(
+            template: template, folder: folder, tags: settings.document.folder(named: folder).tags)
+    }
+
+    @ViewBuilder private func folderHeader(_ folder: String) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                openFolder = nil
+            } label: {
+                Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                    .frame(width: 28, height: 24)
+            }
+            .buttonStyle(.bordered)
+            .help("Back to all notes")
+
+            Image(systemName: settings.document.folder(named: folder).symbol)
+                .font(.system(size: 15))
+                .foregroundStyle(.secondary)
+            Text(folder)
+                .font(.system(size: 26, weight: .regular, design: .serif))
+            Spacer()
+            newNoteMenu
+        }
+    }
+
+    private var placeholder: String {
+        openFolder == nil ? "Search notes, or #tag" : "Search this folder"
+    }
+
+    @ViewBuilder private var notesSection: some View {
+        if visible.isEmpty {
+            Text(emptyMessage)
+                .font(.callout).foregroundStyle(.tertiary)
+        } else {
+            ForEach(grouped, id: \.0) { day, notes in
+                Text(day.uppercased())
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+                BorderedList {
+                    ForEach(Array(notes.enumerated()), id: \.element.startedAt) { index, note in
+                        VStack(spacing: 0) {
+                            NoteRow(note: note, showsFolder: openFolder == nil) {
+                                model.open(note)
+                            }
+                            if index < notes.count - 1 {
+                                Rectangle().fill(Theme.hairline).frame(height: 1)
                             }
                         }
                     }
@@ -268,9 +431,28 @@ private struct NoteList: View {
         }
     }
 
+    private var emptyMessage: String {
+        if !query.trimmingCharacters(in: .whitespaces).isEmpty { return "Nothing matches that." }
+        if openFolder != nil { return "This folder is empty. Start a note and it lands here." }
+        return "No notes yet. Start one, or open a meeting from your calendar."
+    }
+
+    /// How many notes each folder holds, so a tile can say so without a second read.
+    private var counts: [String: Int] {
+        model.notes.reduce(into: [:]) { out, note in
+            if let folder = note.folder { out[folder, default: 0] += 1 }
+        }
+    }
+
+    private var visible: [Note] {
+        let base = openFolder.map { folder in model.notes.filter { $0.folder == folder } }
+            ?? model.notes
+        return NoteSearch.filter(base, query: query)
+    }
+
     private var grouped: [(String, [Note])] {
         let calendar = Calendar.current
-        let groups = Dictionary(grouping: model.notes) { note -> String in
+        let groups = Dictionary(grouping: visible) { note -> String in
             if calendar.isDateInToday(note.startedAt) { return "Today" }
             if calendar.isDateInYesterday(note.startedAt) { return "Yesterday" }
             return note.startedAt.formatted(.dateTime.weekday(.abbreviated).month().day())
@@ -281,8 +463,223 @@ private struct NoteList: View {
     }
 }
 
+private struct SearchField: View {
+    @Binding var query: String
+    let placeholder: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(.tertiary)
+            TextField(placeholder, text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Clear the search")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.rowRadius).fill(Theme.inset)
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.rowRadius)
+                        .strokeBorder(Theme.hairline, lineWidth: 1))
+        )
+    }
+}
+
+// MARK: - Folders
+
+private struct FolderRow: View {
+    let folders: [String]
+    @ObservedObject var settings: AppSettings
+    let counts: [String: Int]
+    let open: (String) -> Void
+    let create: () -> Void
+
+    /// How many folders the row shows before it stops. One row, no wrapping and no
+    /// scrolling: this is a shelf you glance at, and a shelf that grows a second row has
+    /// stopped being glanceable.
+    private static let limit = 6
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("FOLDERS")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                ForEach(shown, id: \.self) { name in
+                    FolderTile(
+                        name: name,
+                        symbol: settings.document.folder(named: name).symbol,
+                        count: counts[name] ?? 0
+                    ) { open(name) }
+                }
+                NewFolderTile(action: create)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private var shown: [String] { Array(folders.prefix(Self.limit)) }
+}
+
+private struct FolderTile: View {
+    let name: String
+    let symbol: String
+    let count: Int
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text(name)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .foregroundStyle(.primary)
+                Text(count == 1 ? "1 note" : "\(count) notes")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(12)
+            .frame(width: 132, height: 104, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.groupRadius).fill(Theme.inset)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.groupRadius)
+                            .strokeBorder(Theme.hairline, lineWidth: 1))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The last tile in the row: a folder outline with a plus, which makes a new one.
+private struct NewFolderTile: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: "folder.badge.plus")
+                    .font(.system(size: 18))
+                    .foregroundStyle(.secondary)
+                Text("New folder")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: 132, height: 104)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.groupRadius)
+                    .strokeBorder(
+                        Theme.hairline,
+                        style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Make a folder")
+    }
+}
+
+private struct NewFolderSheet: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var model: NotetakerModel
+    let created: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var tags = ""
+    @State private var symbol = NoteFolder.defaultSymbol
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("New folder")
+                .font(.system(size: 20, weight: .regular, design: .serif))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Name").font(.caption).foregroundStyle(.secondary)
+                TextField("Client work", text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(commit)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Tags").font(.caption).foregroundStyle(.secondary)
+                TextField("billing, onsite", text: $tags)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(commit)
+                Text("Separated by commas. Notes started in this folder begin with these.")
+                    .font(.caption2).foregroundStyle(.tertiary)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Symbol").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ForEach(NoteFolder.symbols, id: \.self) { option in
+                        Button {
+                            symbol = option
+                        } label: {
+                            Image(systemName: option)
+                                .font(.system(size: 14))
+                                .frame(width: 30, height: 28)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(option == symbol ? Theme.hairline : .clear))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Create", action: commit)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 400)
+    }
+
+    private func commit() {
+        let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wanted.isEmpty else { return }
+        Task {
+            guard let made = await model.createFolder(named: wanted) else { return }
+            // Keyed by the name the folder actually got on disk, which is not always the
+            // name that was typed: a slash cannot survive in a path.
+            settings.document.folders.removeAll { $0.name == made }
+            settings.document.folders.append(
+                NoteFolder(name: made, tags: NoteWriter.tags(from: tags), symbol: symbol))
+            created(made)
+            dismiss()
+        }
+    }
+}
+
 private struct NoteRow: View {
     let note: Note
+    let showsFolder: Bool
     let open: () -> Void
 
     var body: some View {
@@ -295,8 +692,19 @@ private struct NoteRow: View {
                     .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(note.displayTitle).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                    Text(note.startedAt, format: .dateTime.hour().minute())
-                        .font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Text(note.startedAt, format: .dateTime.hour().minute())
+                        if showsFolder, let folder = note.folder {
+                            Text("\u{00B7}")
+                            Text(folder)
+                        }
+                        if !note.tags.isEmpty {
+                            Text("\u{00B7}")
+                            Text(note.tags.map { "#\($0)" }.joined(separator: " "))
+                                .lineLimit(1)
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
@@ -318,19 +726,19 @@ private enum NoteTab: String, CaseIterable, Identifiable {
 }
 
 private struct NoteDetail: View {
+    @ObservedObject var settings: AppSettings
     @ObservedObject var model: NotetakerModel
     @State private var tab: NoteTab = .thoughts
+    @State private var newTag = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Recording sits up here with the back button, not in the footer. It is the
-            // one control on this screen with a deadline attached: a meeting starts
-            // whether or not you found the button. The footer is where saving and
-            // revealing live, and those can wait.
+            // Recording sits up here with the back button. It is the one control on this
+            // screen with a deadline attached, since a meeting starts whether or not you
+            // found the button, and it carries the note's state on its own label.
             HStack(spacing: 12) {
                 Button {
-                    model.save()
-                    model.isEditing = false
+                    model.closeNote()
                 } label: {
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
                         .frame(width: 28, height: 24)
@@ -340,7 +748,7 @@ private struct NoteDetail: View {
 
                 Spacer()
 
-                RecordPill(isRecording: model.isRecording, level: model.level) {
+                RecordPill(phase: model.phase, level: model.level) {
                     model.toggleRecording()
                 }
             }
@@ -354,7 +762,10 @@ private struct NoteDetail: View {
                 .lineLimit(1...3)
                 .padding(.horizontal, 28)
                 .padding(.top, 18)
-                .onSubmit { model.save() }
+
+            filingRow.padding(.horizontal, 28).padding(.top, 10)
+
+            if let problem = model.problem { problemBanner(problem) }
 
             tabBar.padding(.horizontal, 28).padding(.top, 20)
             Divider()
@@ -363,10 +774,82 @@ private struct NoteDetail: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.horizontal, 28)
                 .padding(.top, 16)
+                .padding(.bottom, 20)
                 .task { model.checkSummariser() }
-
-            bottomBar
         }
+        // Saving is automatic, so there is no Save button and nothing to forget to press.
+        .onChange(of: model.note) { _, _ in model.noteEdited() }
+        .onDisappear { model.closeNote() }
+    }
+
+    /// Where the note is filed and what it is tagged, on one line under the title.
+    private var filingRow: some View {
+        HStack(spacing: 8) {
+            Menu {
+                Button("No folder") { model.move(to: nil) }
+                if !model.folders.isEmpty { Divider() }
+                ForEach(model.folders, id: \.self) { folder in
+                    Button(folder) { model.move(to: folder) }
+                }
+            } label: {
+                Label(
+                    model.note.folder ?? "No folder",
+                    systemImage: model.note.folder.map {
+                        settings.document.folder(named: $0).symbol
+                    } ?? "tray")
+                    .font(.system(size: 12))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+
+            ForEach(model.note.tags, id: \.self) { tag in
+                TagChip(tag: tag) { model.note.tags.removeAll { $0 == tag } }
+            }
+
+            TextField("Add tag", text: $newTag)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .frame(width: 80)
+                .onSubmit(addTag)
+
+            Spacer()
+        }
+    }
+
+    private func addTag() {
+        let wanted = NoteWriter.tags(from: newTag)
+        newTag = ""
+        for tag in wanted where !model.note.tags.contains(where: {
+            $0.caseInsensitiveCompare(tag) == .orderedSame
+        }) {
+            model.note.tags.append(tag)
+        }
+    }
+
+    /// A failure, said once, and dismissible. This is the one thing the old footer status
+    /// line carried that could not move onto the record button, because it has to outlive
+    /// the state that produced it.
+    private func problemBanner(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(.orange)
+            Text(text).font(.caption)
+            Spacer()
+            Button {
+                model.problem = nil
+            } label: {
+                Image(systemName: "xmark").font(.system(size: 9))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.rowRadius).fill(Color.orange.opacity(0.1)))
+        .padding(.horizontal, 28)
+        .padding(.top, 10)
     }
 
     private var tabBar: some View {
@@ -482,23 +965,20 @@ private struct NoteDetail: View {
         }
     }
 
-    private var bottomBar: some View {
-        HStack(spacing: 12) {
-            Text(model.status).font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            Button("Reveal") { model.reveal() }.buttonStyle(.link).font(.caption)
-            Button("Save") { model.save() }.keyboardShortcut("s", modifiers: [.command])
-        }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 14)
-    }
 }
 
 /// The record control: a dot that pulses while capturing, in a pill.
+/// The record button, which is also where the note says what it is doing.
+///
+/// One control rather than a button and a status line. While it is working the label is
+/// the work, so there is nothing else on screen to find and nothing to read twice.
 private struct RecordPill: View {
-    let isRecording: Bool
+    let phase: NotePhase
     let level: Float
     let toggle: () -> Void
+
+    private var isRecording: Bool { phase == .recording }
+    private var isBusy: Bool { phase == .transcribing || phase == .summarising }
 
     var body: some View {
         Button(action: toggle) {
@@ -513,12 +993,22 @@ private struct RecordPill: View {
                             .scaleEffect(1 + CGFloat(min(level, 1)) * 1.2)
                             .animation(.easeOut(duration: 0.12), value: level)
                     }
-                    Circle()
-                        .fill(isRecording ? Color.red : Color.green)
-                        .frame(width: 11, height: 11)
+                    if isBusy {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.6)
+                            .frame(width: 11, height: 11)
+                    } else {
+                        Circle()
+                            .fill(isRecording ? Color.red : Color.green)
+                            .frame(width: 11, height: 11)
+                    }
                 }
-                Text(isRecording ? "Stop" : "Start")
+                Text(phase.label)
                     .font(.system(size: 14, weight: .medium))
+                    // Held steady so the button does not jump between widths as the
+                    // label changes under it.
+                    .frame(minWidth: 62, alignment: .leading)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
@@ -528,7 +1018,28 @@ private struct RecordPill: View {
             )
         }
         .buttonStyle(.plain)
+        .disabled(!phase.acceptsPress)
         .keyboardShortcut("r", modifiers: [.command])
+        .help(isRecording ? "Stop recording" : "Record this Mac's audio")
+    }
+}
+
+private struct TagChip: View {
+    let tag: String
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("#\(tag)").font(.system(size: 11))
+            Button(action: remove) {
+                Image(systemName: "xmark").font(.system(size: 7, weight: .bold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(Theme.inset).overlay(Capsule().strokeBorder(Theme.hairline)))
     }
 }
 
