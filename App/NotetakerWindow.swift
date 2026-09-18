@@ -323,17 +323,29 @@ private struct NoteDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                model.save()
-                model.isEditing = false
-            } label: {
-                Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
-                    .frame(width: 28, height: 24)
+            // Recording sits up here with the back button, not in the footer. It is the
+            // one control on this screen with a deadline attached: a meeting starts
+            // whether or not you found the button. The footer is where saving and
+            // revealing live, and those can wait.
+            HStack(spacing: 12) {
+                Button {
+                    model.save()
+                    model.isEditing = false
+                } label: {
+                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                        .frame(width: 28, height: 24)
+                }
+                .buttonStyle(.bordered)
+                .help("Back to your notes")
+
+                Spacer()
+
+                RecordPill(isRecording: model.isRecording, level: model.level) {
+                    model.toggleRecording()
+                }
             }
-            .buttonStyle(.bordered)
-            .padding(.leading, 28)
+            .padding(.horizontal, 28)
             .padding(.top, 14)
-            .help("Back to your notes")
 
             // A serif title, so a note reads as a document rather than a form.
             TextField("Untitled note", text: $model.note.title, axis: .vertical)
@@ -472,9 +484,6 @@ private struct NoteDetail: View {
 
     private var bottomBar: some View {
         HStack(spacing: 12) {
-            RecordPill(isRecording: model.isRecording, level: model.level) {
-                model.toggleRecording()
-            }
             Text(model.status).font(.caption).foregroundStyle(.secondary)
             Spacer()
             Button("Reveal") { model.reveal() }.buttonStyle(.link).font(.caption)
