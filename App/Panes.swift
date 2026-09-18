@@ -4,6 +4,7 @@ import HotkeyEngine
 import MurmurCore
 import Refinery
 import SwiftUI
+import UserNotifications
 
 /// A pane's content. The sheet it sits on is drawn once, by the window.
 struct PaneCanvas<Content: View>: View {
@@ -191,7 +192,10 @@ private struct PairRows<Row: Identifiable & Equatable>: View {
 
 struct SettingsPane: View {
     @ObservedObject var settings: AppSettings
+    @StateObject private var notifications = NotificationAccess()
     @State private var newFiller = ""
+    @State private var launchAtLogin = LoginItem.isEnabled
+    @State private var loginItemProblem: String?
 
     var body: some View {
         PaneCanvas {
@@ -270,7 +274,44 @@ struct SettingsPane: View {
                 }
             }
 
+            SettingsGroup(title: "Murmur") {
+                SettingsRow(
+                    title: "Start Murmur when I log in",
+                    detail: loginItemProblem
+                        ?? "A dictation key that only works after you remember to launch something is one you stop reaching for."
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { launchAtLogin },
+                        set: { wanted in
+                            loginItemProblem = LoginItem.setEnabled(wanted)
+                            launchAtLogin = LoginItem.isEnabled
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                }
+                SettingsRow(
+                    title: "Keep running when the window is closed",
+                    detail: "Closing the window leaves Murmur in the menu bar so the dictation key keeps working. Quit from the menu bar to stop it entirely.",
+                    showsDivider: false
+                ) {
+                    Text("Always").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
+
             SettingsGroup(title: "Meetings") {
+                SettingsRow(
+                    title: "Notifications",
+                    detail: notifications.explanation
+                ) {
+                    if notifications.status == .notDetermined {
+                        Button("Allow…") { Task { await notifications.request() } }
+                    } else if notifications.isAuthorized {
+                        Label("On", systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 12)).foregroundStyle(.green)
+                    } else {
+                        Button("Open System Settings") { notifications.openSystemSettings() }
+                    }
+                }
                 SettingsRow(
                     title: "Remind me before a meeting",
                     detail: "A notification shortly before each calendar meeting, with a button that opens a note already titled for it."
@@ -302,6 +343,10 @@ struct SettingsPane: View {
                     Button("Start") { settings.document.hasCompletedSetup = false }
                 }
             }
+        }
+        .task {
+            await notifications.refresh()
+            launchAtLogin = LoginItem.isEnabled
         }
     }
 

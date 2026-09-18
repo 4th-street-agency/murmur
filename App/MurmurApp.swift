@@ -82,7 +82,13 @@ private struct OpenMurmurButton: View {
     var body: some View {
         Button("Open Murmur…") {
             NSApp.activate(ignoringOtherApps: true)
-            openWindow(id: MurmurApp.mainWindowID)
+            // Ordering an existing hidden window front, and only opening a fresh one if
+            // there is genuinely none, so this does not stack duplicates.
+            if let existing = NSApp.windows.first(where: { $0.title == "Murmur" }) {
+                existing.makeKeyAndOrderFront(nil)
+            } else {
+                openWindow(id: MurmurApp.mainWindowID)
+            }
         }
         .keyboardShortcut("o")
     }
@@ -90,7 +96,7 @@ private struct OpenMurmurButton: View {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
-    UNUserNotificationCenterDelegate {
+    UNUserNotificationCenterDelegate, NSWindowDelegate {
     private var hotkeySource: EventTapHotkeySource?
     private var controller: DictationController?
     private var permissionPoll: Timer?
@@ -142,7 +148,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
         MeetingReminders().registerCategory()
+        adoptMainWindow()
         start()
+    }
+
+    /// Murmur is a background tool with a window, not a window with a background tool.
+    /// Closing the window has to leave the dictation key working, so the app does not quit
+    /// with its last window.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    /// Clicking the Dock icon brings the window back rather than doing nothing.
+    func applicationShouldHandleReopen(
+        _ sender: NSApplication, hasVisibleWindows: Bool
+    ) -> Bool {
+        guard !hasVisibleWindows else { return true }
+        showMainWindow()
+        return true
+    }
+
+    /// Closing hides the window instead of destroying it.
+    ///
+    /// A SwiftUI `Window` scene is torn down when closed, and reopening it needs the
+    /// `openWindow` action, which exists only inside a view. Keeping the window alive and
+    /// merely hidden means the Dock icon and the menu bar can both bring it straight back.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender.orderOut(nil)
+        return false
+    }
+
+    func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        mainWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private var mainWindow: NSWindow? {
+        NSApp.windows.first { $0.identifier?.rawValue.contains(MurmurApp.mainWindowID) == true }
+            ?? NSApp.windows.first { $0.contentView != nil && $0.canBecomeMain && $0.title == "Murmur" }
+    }
+
+    /// The window exists a moment after launch, so adoption waits for the run loop.
+    private func adoptMainWindow() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.mainWindow?.delegate = self
+        }
     }
 
     /// Show the reminder even when Murmur is the frontmost app: the point is that you are

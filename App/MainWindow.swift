@@ -55,6 +55,7 @@ struct MainWindow: View {
             }
         case .dictionary: DictionaryPane(settings: settings)
         case .snippets: SnippetsPane(settings: settings)
+        case .templates: TemplatesPane(settings: settings)
         case .settings: SettingsPane(settings: settings)
         }
     }
