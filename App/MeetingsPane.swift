@@ -34,19 +34,16 @@ struct MeetingsPane: View {
     let onStartNote: () -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                PaneHeader(
-                    title: "Meetings",
-                    subtitle: "Your calendar, so a note starts with the right title and the right people."
-                )
-                switch model.access {
-                case .granted: granted
-                case .notRequested: askForAccess
-                case .denied: denied
-                }
+        PaneCanvas {
+            PaneHeader(
+                title: "Meetings",
+                subtitle: "Your calendar, so a note starts with the right title and the right people."
+            )
+            switch model.access {
+            case .granted: granted
+            case .notRequested: askForAccess
+            case .denied: denied
             }
-            .padding(24)
         }
         .onAppear { model.refresh() }
     }
@@ -106,7 +103,7 @@ struct MeetingsPane: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .textBackgroundColor)))
+        .background(RoundedRectangle(cornerRadius: Theme.groupRadius).fill(Theme.inset))
     }
 
     private var groupedByDay: [(String, [Meeting])] {
@@ -161,7 +158,8 @@ private struct MeetingRow: View {
             Button("Take notes", action: start)
                 .buttonStyle(.borderedProminent)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: Theme.rowRadius).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: Theme.rowRadius).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 }

@@ -160,42 +160,34 @@ private struct NoteList: View {
     @ObservedObject var model: NotetakerModel
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    PaneHeader(title: "Notetaker")
-                    Spacer()
-                    Button {
-                        model.newNote()
-                    } label: {
-                        Label("New note", systemImage: "plus")
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
+        PaneCanvas {
+            PaneHeader(title: "Notetaker") {
+                Button("New note") { model.newNote() }
+                    .buttonStyle(PrimaryPill())
+            }
 
-                if model.notes.isEmpty {
-                    Text("No notes yet. Start one, or open a meeting from your calendar.")
-                        .font(.callout).foregroundStyle(.secondary)
-                        .padding(.top, 8)
-                } else {
-                    Text("My notes")
-                        .font(.system(size: 13, weight: .semibold))
+            if model.notes.isEmpty {
+                Text("No notes yet. Start one, or open a meeting from your calendar.")
+                    .font(.callout).foregroundStyle(.tertiary)
+            } else {
+                ForEach(grouped, id: \.0) { day, notes in
+                    Text(day.uppercased())
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
                         .padding(.top, 4)
-                    ForEach(grouped, id: \.0) { day, notes in
-                        Text(day.uppercased())
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 6)
-                        ForEach(notes, id: \.startedAt) { note in
-                            NoteRow(note: note) { model.open(note) }
+                    BorderedList {
+                        ForEach(Array(notes.enumerated()), id: \.element.startedAt) { index, note in
+                            VStack(spacing: 0) {
+                                NoteRow(note: note) { model.open(note) }
+                                if index < notes.count - 1 {
+                                    Rectangle().fill(Theme.hairline).frame(height: 1)
+                                }
+                            }
                         }
                     }
                 }
             }
-            .padding(28)
-            .frame(maxWidth: 820, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var grouped: [(String, [Note])] {
@@ -230,7 +222,8 @@ private struct NoteRow: View {
                 }
                 Spacer()
             }
-            .padding(.vertical, 6)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -282,6 +275,10 @@ private struct NoteDetail: View {
 
             bottomBar
         }
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
+        .padding(12)
+        .background(Theme.canvas)
     }
 
     private var tabBar: some View {

@@ -25,7 +25,8 @@ struct MainWindow: View {
             case .settings: SettingsPane(settings: settings)
             }
         }
-        .frame(minWidth: 900, minHeight: 560)
+        .background(Theme.canvas)
+        .frame(minWidth: 980, minHeight: 620)
         .sheet(isPresented: $showingSetup) {
             OnboardingSheet(settings: settings) { showingSetup = false }
         }
