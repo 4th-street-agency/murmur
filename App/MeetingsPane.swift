@@ -206,7 +206,8 @@ private struct MeetingRow: View {
             } primaryAction: {
                 start(suggested)
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(PrimaryPill())
             .fixedSize()
         }
         .padding(14)

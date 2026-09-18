@@ -215,14 +215,18 @@ private struct NoteList: View {
             PaneHeader(title: "Notetaker") {
                 // A menu rather than a button: choosing the shape of a note is a decision
                 // worth making before the meeting starts, not while someone is talking.
-                Menu("New note") {
+                Menu {
                     ForEach(settings.document.noteTemplates) { template in
                         Button(template.name) { model.newNote(template: template) }
                     }
+                } label: {
+                    Label("New note", systemImage: "plus")
                 } primaryAction: {
                     model.newNote(template: NoteTemplate.blank)
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(PrimaryPill())
+                .menuIndicator(.visible)
                 .fixedSize()
             }
 

@@ -57,16 +57,21 @@ enum Theme {
 }
 
 /// The black pill that carries the one primary action on a page.
+///
+/// Sized for the pointer rather than for the text: this is the one control on a page a
+/// user reaches for without reading, so it is worth more room than its label needs. The
+/// whole capsule is the target, not just the glyphs inside it.
 struct PrimaryPill: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 14, weight: .medium))
             .foregroundStyle(Color(nsColor: .windowBackgroundColor))
-            .padding(.horizontal, 18)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 12)
             .background(
-                Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.75 : 1))
+                Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.78 : 1))
             )
+            .contentShape(Capsule())
     }
 }
 
