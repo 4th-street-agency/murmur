@@ -3,6 +3,7 @@ import Dictation
 import HotkeyEngine
 import MurmurCore
 import Refinery
+import Vault
 import SwiftUI
 import UserNotifications
 
@@ -20,62 +21,130 @@ struct PaneCanvas<Content: View>: View {
     }
 }
 
-// MARK: - Dictation
+// MARK: - Dictation statistics
 
 struct DictationPane: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var delegate: AppDelegate
-
-    private var microphone: AudioDevice? { AudioDevices.current() }
+    @State private var stats = DictationStats()
 
     var body: some View {
         PaneCanvas {
             PaneHeader(title: "Dictation")
 
-            SettingsGroup {
-                SettingsRow(title: "Shortcut", detail: "Hold Left Control and speak.") {
-                    Text(delegate.status).font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-                SettingsRow(
-                    title: "Microphone",
-                    detail: microphoneDetail
-                ) {
-                    Text(microphone?.name ?? "None found")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-                SettingsRow(
-                    title: "Pause media while dictating",
-                    detail: "Whatever is playing stops while you speak, and comes back after.",
-                    showsDivider: false
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { settings.document.pausesMediaDuringDictation },
-                        set: { settings.document.pausesMediaDuringDictation = $0
-                               delegate.pausesMedia = $0 }
-                    ))
-                    .toggleStyle(.switch)
-                }
-            }
-
-            SettingsGroup(title: "Your words") {
-                SettingsRow(
-                    title: "Vault",
-                    detail: "Every take is written to a Markdown file you own, one per day.",
-                    showsDivider: false
-                ) {
-                    Button("Open") { NSWorkspace.shared.open(settings.vaultRoot) }
+            if stats.isEmpty {
+                Text("Nothing dictated yet. Hold Left Control anywhere and speak, and what you say will show up here.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                headline
+                if !stats.days.isEmpty { activity }
+                HStack(alignment: .top, spacing: 18) {
+                    ranked("What you talk about", stats.topWords, unit: "times")
+                        .frame(maxWidth: .infinity)
+                    ranked("Where you dictate", stats.topApps, unit: "takes")
+                        .frame(maxWidth: .infinity)
                 }
             }
         }
+        .task { reload() }
+        .onChange(of: settings.vaultRoot) { _, _ in reload() }
     }
 
-    private var microphoneDetail: String {
-        guard let microphone else { return "No input device is available." }
-        // Named rather than silently tolerated: a headset in its hands-free profile
-        // transcribes noticeably worse and the cause is invisible otherwise.
-        return AudioDevices.isDegraded(sampleRate: microphone.sampleRate)
-            ? "In low quality mode at \(Int(microphone.sampleRate / 1000))kHz, so recognition will be worse. A built-in or wired microphone will do better."
-            : "Running at \(Int(microphone.sampleRate / 1000))kHz."
+    private func reload() {
+        stats = DictationStatsReader.stats(root: settings.vaultRoot)
+    }
+
+    private var headline: some View {
+        HStack(spacing: 12) {
+            Metric(value: stats.totalWords.formatted(), label: "words")
+            Metric(value: stats.totalTakes.formatted(), label: "takes")
+            Metric(value: stats.averageWordsPerTake.formatted(), label: "words a take")
+            Metric(
+                value: stats.wordsPerMinute.map { $0.formatted() } ?? "—",
+                label: "words a minute",
+                // Said rather than hidden: takes recorded before Murmur measured how long
+                // they were held cannot contribute, and a number whose basis is unstated
+                // invites more trust than it has earned.
+                footnote: stats.wordsPerMinute == nil
+                    ? "no timed takes yet"
+                    : "over \(stats.timedTakes) timed \(stats.timedTakes == 1 ? "take" : "takes")"
+            )
+        }
+    }
+
+    private var activity: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Last 30 days").font(.system(size: 14, weight: .semibold))
+            let busiest = max(stats.days.map(\.words).max() ?? 1, 1)
+            HStack(alignment: .bottom, spacing: 3) {
+                ForEach(stats.days) { day in
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color.accentColor.opacity(0.75))
+                        .frame(height: max(3, CGFloat(day.words) / CGFloat(busiest) * 90))
+                        .help("\(day.date.formatted(.dateTime.month().day())): \(day.words) words in \(day.takes) takes")
+                }
+            }
+            .frame(height: 90, alignment: .bottom)
+            .padding(14)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: Theme.groupRadius).fill(Theme.inset))
+        }
+    }
+
+    private func ranked(
+        _ title: String, _ counts: [DictationStats.Count], unit: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.system(size: 14, weight: .semibold))
+            if counts.isEmpty {
+                Text("Not enough yet.").font(.callout).foregroundStyle(.tertiary)
+            } else {
+                let most = max(counts.first?.count ?? 1, 1)
+                VStack(spacing: 0) {
+                    ForEach(counts) { entry in
+                        HStack(spacing: 10) {
+                            Text(entry.name).font(.system(size: 13)).lineLimit(1)
+                            Spacer(minLength: 8)
+                            // A bar as well as a number: the shape of the distribution is
+                            // the point, and a column of figures hides it.
+                            Capsule()
+                                .fill(Color.accentColor.opacity(0.25))
+                                .frame(width: 54 * CGFloat(entry.count) / CGFloat(most), height: 5)
+                            Text(entry.count.formatted())
+                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                                .frame(width: 30, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .help("\(entry.count) \(unit)")
+                        if entry.id != counts.last?.id {
+                            Rectangle().fill(Theme.hairline).frame(height: 1).padding(.leading, 14)
+                        }
+                    }
+                }
+                .background(Theme.inset)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.groupRadius))
+            }
+        }
+    }
+}
+
+private struct Metric: View {
+    let value: String
+    let label: String
+    var footnote: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.system(size: 28, weight: .regular, design: .serif))
+            Text(label).font(.system(size: 12)).foregroundStyle(.secondary)
+            if let footnote {
+                Text(footnote).font(.system(size: 10)).foregroundStyle(.tertiary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: Theme.groupRadius).fill(Theme.inset))
     }
 }
 
@@ -192,6 +261,9 @@ private struct PairRows<Row: Identifiable & Equatable>: View {
 
 struct SettingsPane: View {
     @ObservedObject var settings: AppSettings
+    /// Passed in rather than observed, because Settings needs the one line of status and
+    /// not the rest of the delegate's changes.
+    var delegateStatus: String = ""
     @StateObject private var notifications = NotificationAccess()
     @State private var newFiller = ""
     @State private var launchAtLogin = LoginItem.isEnabled
@@ -219,6 +291,20 @@ struct SettingsPane: View {
                     Button("Reveal") {
                         NSWorkspace.shared.activateFileViewerSelecting([settings.settingsFileURL])
                     }
+                }
+            }
+
+            SettingsGroup(title: "Dictation") {
+                SettingsRow(title: "Shortcut", detail: "Hold Left Control and speak.") {
+                    Text(delegateStatus).font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                SettingsRow(
+                    title: "Pause media while dictating",
+                    detail: "Whatever is playing stops while you speak, and comes back after.",
+                    showsDivider: false
+                ) {
+                    Toggle("", isOn: $settings.document.pausesMediaDuringDictation)
+                        .toggleStyle(.switch)
                 }
             }
 

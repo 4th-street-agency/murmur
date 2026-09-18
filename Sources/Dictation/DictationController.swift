@@ -179,7 +179,8 @@ public final class DictationController {
                 rawText: rawText,
                 appName: appNameProvider(),
                 appBundleID: context.frontmostBundleID,
-                confidence: transcription.confidence
+                confidence: transcription.confidence,
+                duration: Date().timeIntervalSince(startedAt)
             )
         }
 

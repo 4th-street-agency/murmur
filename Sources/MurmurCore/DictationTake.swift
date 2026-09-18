@@ -13,6 +13,10 @@ public struct DictationTake: Sendable, Equatable, Identifiable {
     public let appName: String
     public let appBundleID: String
     public let confidence: Float
+    /// How long the take was held, in seconds. Nil for takes recorded before this was
+    /// captured, which is why every statistic derived from it says how many takes it had
+    /// to work with.
+    public let duration: TimeInterval?
     public var wasInserted: Bool
 
     public init(
@@ -23,6 +27,7 @@ public struct DictationTake: Sendable, Equatable, Identifiable {
         appName: String,
         appBundleID: String,
         confidence: Float,
+        duration: TimeInterval? = nil,
         wasInserted: Bool = false
     ) {
         self.id = id
@@ -45,6 +50,7 @@ public struct DictationTake: Sendable, Equatable, Identifiable {
         self.appName = appName
         self.appBundleID = appBundleID
         self.confidence = confidence
+        self.duration = duration
         self.wasInserted = wasInserted
     }
 }
@@ -78,6 +84,7 @@ extension DictationTake {
             appName: appName,
             appBundleID: appBundleID,
             confidence: confidence,
+            duration: nil,
             wasInserted: false
         )
     }

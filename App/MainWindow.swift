@@ -6,7 +6,9 @@ import SwiftUI
 struct MainWindow: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var delegate: AppDelegate
-    @State private var selection: Pane = .dictation
+    // Notes are what the app is opened to do; settings and statistics are things you
+    // go and look at.
+    @State private var selection: Pane = .notetaker
     @StateObject private var notetaker = NotetakerModel()
     @StateObject private var meetings = MeetingsModel()
     @State private var showingSetup = false
@@ -54,7 +56,7 @@ struct MainWindow: View {
         case .dictionary: DictionaryPane(settings: settings)
         case .snippets: SnippetsPane(settings: settings)
         case .templates: TemplatesPane(settings: settings)
-        case .settings: SettingsPane(settings: settings)
+        case .settings: SettingsPane(settings: settings, delegateStatus: delegate.status)
         }
     }
 
