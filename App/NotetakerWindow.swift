@@ -336,10 +336,6 @@ private struct NoteDetail: View {
 
             bottomBar
         }
-        .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
-        .padding(12)
-        .background(Theme.canvas)
     }
 
     private var tabBar: some View {

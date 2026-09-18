@@ -5,7 +5,7 @@ import MurmurCore
 import Refinery
 import SwiftUI
 
-/// Wraps a pane in the floating white sheet the reference puts its content on.
+/// A pane's content. The sheet it sits on is drawn once, by the window.
 struct PaneCanvas<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
@@ -16,10 +16,6 @@ struct PaneCanvas<Content: View>: View {
                 .frame(maxWidth: 900, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
-        .padding(12)
-        .background(Theme.canvas)
     }
 }
 

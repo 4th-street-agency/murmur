@@ -35,8 +35,19 @@ enum Theme {
         dark: NSColor(white: 1, alpha: 0.10)
     )
 
-    static let cardRadius: CGFloat = 16
-    static let groupRadius: CGFloat = 12
+    /// How far the content sheet sits inside the window.
+    ///
+    /// Nested rounded corners only look right when the inner radius is the outer radius
+    /// minus the gap between them. Any other pairing makes the two curves run at different
+    /// rates, and the eye reads the corner as a mistake even when it cannot say why.
+    ///
+    /// The window's own radius is drawn by the window server and cannot be read back, so
+    /// rather than guess at it and hope, the sheet is inset only along the edges it shares
+    /// with the window, and squared off there. Its rounded corners are the ones that face
+    /// into the layout, where there is nothing to disagree with.
+    static let sheetInset: CGFloat = 10
+    static let cardRadius: CGFloat = 14
+    static let groupRadius: CGFloat = 10
     static let rowRadius: CGFloat = 8
 
     /// Page titles are serif. It is the one typographic move that makes a utility window
@@ -56,6 +67,36 @@ struct PrimaryPill: ButtonStyle {
             .background(
                 Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.75 : 1))
             )
+    }
+}
+
+/// Rounds only the corners that face into the layout.
+///
+/// A corner that meets the window's own rounded edge is left square: two curves of
+/// different radii meeting is what makes a corner look wrong, and a square corner tucked
+/// inside a rounded one simply disappears.
+struct InnerCorners: Shape {
+    var radius: CGFloat
+    var corners: RectCorner
+
+    struct RectCorner: OptionSet {
+        let rawValue: Int
+        static let topLeading = RectCorner(rawValue: 1 << 0)
+        static let topTrailing = RectCorner(rawValue: 1 << 1)
+        static let bottomLeading = RectCorner(rawValue: 1 << 2)
+        static let bottomTrailing = RectCorner(rawValue: 1 << 3)
+    }
+
+    func path(in rect: CGRect) -> Path {
+        Path(
+            roundedRect: rect,
+            cornerRadii: RectangleCornerRadii(
+                topLeading: corners.contains(.topLeading) ? radius : 0,
+                bottomLeading: corners.contains(.bottomLeading) ? radius : 0,
+                bottomTrailing: corners.contains(.bottomTrailing) ? radius : 0,
+                topTrailing: corners.contains(.topTrailing) ? radius : 0
+            )
+        )
     }
 }
 
