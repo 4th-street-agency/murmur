@@ -3,6 +3,7 @@ import CalendarKit
 import Dictation
 import Intelligence
 import MurmurCore
+import MurmurCore
 import SpeechCore
 import SwiftUI
 import Vault
@@ -44,8 +45,8 @@ final class NotetakerModel: ObservableObject {
         Task { notes = await writer.list() }
     }
 
-    func newNote() {
-        note = Note()
+    func newNote(template: NoteTemplate? = nil) {
+        note = Note(thoughts: template?.body ?? "")
         startedFromMeeting = false
         isEditing = true
         status = "Ready"
@@ -55,11 +56,13 @@ final class NotetakerModel: ObservableObject {
     ///
     /// The attendees go into the thoughts pane rather than a separate field, so the note
     /// stays a plain Markdown file with nothing hidden in a database.
-    func startNote(from meeting: Meeting) {
+    func startNote(from meeting: Meeting, template: NoteTemplate? = nil) {
         var seeded = Note(title: meeting.title, startedAt: Date())
+        var opening = ""
         if !meeting.attendees.isEmpty {
-            seeded.thoughts = "Attendees: " + meeting.attendees.joined(separator: ", ") + "\n\n"
+            opening = "Attendees: " + meeting.attendees.joined(separator: ", ") + "\n\n"
         }
+        seeded.thoughts = opening + (template?.body ?? "")
         note = seeded
         startedFromMeeting = true
         isEditing = true
@@ -186,7 +189,7 @@ struct NotetakerPane: View {
             if model.isEditing {
                 NoteDetail(model: model)
             } else {
-                NoteList(model: model)
+                NoteList(settings: settings, model: model)
             }
         }
         .onAppear {
@@ -204,13 +207,23 @@ struct NotetakerPane: View {
 // MARK: - List
 
 private struct NoteList: View {
+    @ObservedObject var settings: AppSettings
     @ObservedObject var model: NotetakerModel
 
     var body: some View {
         PaneCanvas {
             PaneHeader(title: "Notetaker") {
-                Button("New note") { model.newNote() }
-                    .buttonStyle(PrimaryPill())
+                // A menu rather than a button: choosing the shape of a note is a decision
+                // worth making before the meeting starts, not while someone is talking.
+                Menu("New note") {
+                    ForEach(settings.document.noteTemplates) { template in
+                        Button(template.name) { model.newNote(template: template) }
+                    }
+                } primaryAction: {
+                    model.newNote(template: NoteTemplate.blank)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
             }
 
             if model.notes.isEmpty {

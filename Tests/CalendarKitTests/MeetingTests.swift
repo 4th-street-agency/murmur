@@ -55,3 +55,46 @@ struct MeetingTests {
         #expect(MeetingStore.joinURL(for: event) == nil)
     }
 }
+
+@MainActor
+struct MeetingReminderTests {
+    private func meeting(startingIn minutes: Int, from now: Date) -> Meeting {
+        let start = now.addingTimeInterval(TimeInterval(minutes * 60))
+        return Meeting(id: "m\(minutes)", title: "M", startsAt: start,
+                       endsAt: start.addingTimeInterval(1800), attendees: [])
+    }
+
+    /// A reminder saying a meeting starts in five minutes, delivered after it started, is
+    /// worse than silence.
+    @Test func itSkipsMeetingsWhoseReminderTimeHasPassed() {
+        let now = Date()
+        let meetings = [
+            meeting(startingIn: -30, from: now),
+            meeting(startingIn: 2, from: now),
+            meeting(startingIn: 30, from: now),
+        ]
+        let remindable = MeetingReminders.remindable(meetings, minutesBefore: 5, now: now)
+        #expect(remindable.map(\.id) == ["m30"])
+    }
+
+    @Test func aMeetingExactlyAtTheBoundaryIsNotRemindedLate() {
+        let now = Date()
+        #expect(MeetingReminders.remindable(
+            [meeting(startingIn: 5, from: now)], minutesBefore: 5, now: now).isEmpty)
+    }
+
+    @Test func aLongerLeadTimeIncludesMoreMeetings() {
+        let now = Date()
+        let meetings = [meeting(startingIn: 10, from: now), meeting(startingIn: 45, from: now)]
+        #expect(MeetingReminders.remindable(meetings, minutesBefore: 5, now: now).count == 2)
+        #expect(MeetingReminders.remindable(meetings, minutesBefore: 30, now: now).count == 1)
+    }
+
+    @Test func itNamesAttendeesWithoutRecitingAllOfThem() {
+        #expect(MeetingReminders.listed([]) == "")
+        #expect(MeetingReminders.listed(["Trevor"]) == "Trevor")
+        #expect(MeetingReminders.listed(["Trevor", "Sara"]) == "Trevor and Sara")
+        #expect(MeetingReminders.listed(["Trevor", "Sara", "Karol", "Samir"])
+                == "Trevor, Sara and 2 others")
+    }
+}

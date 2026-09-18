@@ -1,5 +1,6 @@
 import AppKit
 import AudioCapture
+import CalendarKit
 import Dictation
 import HotkeyEngine
 import MediaControl
@@ -9,6 +10,7 @@ import Refinery
 import SettingsKit
 import SpeechCore
 import SwiftUI
+import UserNotifications
 import TextInjection
 import Vault
 
@@ -87,7 +89,8 @@ private struct OpenMurmurButton: View {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
+final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
+    UNUserNotificationCenterDelegate {
     private var hotkeySource: EventTapHotkeySource?
     private var controller: DictationController?
     private var permissionPoll: Timer?
@@ -137,7 +140,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+        MeetingReminders().registerCategory()
         start()
+    }
+
+    /// Show the reminder even when Murmur is the frontmost app: the point is that you are
+    /// about to be in a meeting, which is true whatever you happen to be looking at.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+
+    /// Tapping the reminder, or its "Take notes" action, hands the meeting to the window.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let info = response.notification.request.content.userInfo
+        guard let id = info[MeetingReminders.meetingIDKey] as? String else { return }
+        await MainActor.run {
+            NSApp.activate(ignoringOtherApps: true)
+            NotificationCenter.default.post(
+                name: MeetingReminders.takeNotesRequested,
+                object: nil,
+                userInfo: [MeetingReminders.meetingIDKey: id]
+            )
+        }
     }
 
     private func start() {

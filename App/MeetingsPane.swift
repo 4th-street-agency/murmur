@@ -1,4 +1,5 @@
 import CalendarKit
+import MurmurCore
 import SwiftUI
 
 @MainActor
@@ -8,6 +9,11 @@ final class MeetingsModel: ObservableObject {
     @Published private(set) var isLoading = false
 
     private let store = MeetingStore()
+    private let reminders = MeetingReminders()
+
+    /// Kept in sync from settings so a changed lead time reschedules without a relaunch.
+    var remindsBeforeMeetings = true
+    var reminderMinutesBefore = 5
 
     func refresh() {
         access = store.access
@@ -16,7 +22,22 @@ final class MeetingsModel: ObservableObject {
         Task {
             meetings = await store.upcoming()
             isLoading = false
+            await rescheduleReminders()
         }
+    }
+
+    func meeting(withID id: String) -> Meeting? { meetings.first { $0.id == id } }
+
+    func rescheduleReminders() async {
+        reminders.registerCategory()
+        guard remindsBeforeMeetings else {
+            reminders.cancelAll()
+            return
+        }
+        if await reminders.authorizationStatus() == .notDetermined {
+            await reminders.requestAuthorization()
+        }
+        await reminders.schedule(for: meetings, minutesBefore: reminderMinutesBefore)
     }
 
     func connect() {
@@ -28,8 +49,9 @@ final class MeetingsModel: ObservableObject {
 }
 
 struct MeetingsPane: View {
+    @ObservedObject var settings: AppSettings
     @ObservedObject var notetaker: NotetakerModel
-    @StateObject private var model = MeetingsModel()
+    @ObservedObject var model: MeetingsModel
     /// Called after a note is started, so the window can show it.
     let onStartNote: () -> Void
 
@@ -45,7 +67,19 @@ struct MeetingsPane: View {
             case .denied: denied
             }
         }
-        .onAppear { model.refresh() }
+        .onAppear {
+            model.remindsBeforeMeetings = settings.document.remindsBeforeMeetings
+            model.reminderMinutesBefore = settings.document.reminderMinutesBefore
+            model.refresh()
+        }
+        .onChange(of: settings.document.remindsBeforeMeetings) { _, new in
+            model.remindsBeforeMeetings = new
+            Task { await model.rescheduleReminders() }
+        }
+        .onChange(of: settings.document.reminderMinutesBefore) { _, new in
+            model.reminderMinutesBefore = new
+            Task { await model.rescheduleReminders() }
+        }
     }
 
     @ViewBuilder private var granted: some View {
@@ -62,7 +96,12 @@ struct MeetingsPane: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 8)
                     ForEach(meetings) { meeting in
-                        MeetingRow(meeting: meeting) { start(meeting) }
+                        MeetingRow(
+                            meeting: meeting,
+                            templates: settings.document.noteTemplates,
+                            suggested: NoteTemplate.suggested(
+                                for: meeting.title, from: settings.document.noteTemplates)
+                        ) { template in start(meeting, template: template) }
                     }
                 }
             }
@@ -119,15 +158,18 @@ struct MeetingsPane: View {
             .map { ($0.key, $0.value) }
     }
 
-    private func start(_ meeting: Meeting) {
-        notetaker.startNote(from: meeting)
+    private func start(_ meeting: Meeting, template: NoteTemplate?) {
+        notetaker.startNote(from: meeting, template: template)
         onStartNote()
     }
 }
 
 private struct MeetingRow: View {
     let meeting: Meeting
-    let start: () -> Void
+    let templates: [NoteTemplate]
+    /// Guessed from the title, so the common case is one click.
+    let suggested: NoteTemplate?
+    let start: (NoteTemplate?) -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -155,8 +197,17 @@ private struct MeetingRow: View {
                 Button("Join") { NSWorkspace.shared.open(joinURL) }
                     .buttonStyle(.bordered)
             }
-            Button("Take notes", action: start)
-                .buttonStyle(.borderedProminent)
+            Menu {
+                ForEach(templates) { template in
+                    Button(template.name) { start(template) }
+                }
+            } label: {
+                Text(suggested.map { "Take notes · \($0.name)" } ?? "Take notes")
+            } primaryAction: {
+                start(suggested)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: Theme.rowRadius).fill(Theme.card))

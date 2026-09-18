@@ -13,6 +13,10 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
     public var recordsMicrophoneInNotes: Bool
     /// Whether the user has been through setup. False on a fresh install.
     public var hasCompletedSetup: Bool
+    /// Starting shapes for a note, editable by the user.
+    public var noteTemplates: [NoteTemplate]
+    public var remindsBeforeMeetings: Bool
+    public var reminderMinutesBefore: Int
 
     public init(
         pausesMediaDuringDictation: Bool = true,
@@ -20,7 +24,10 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         refinery: RefinerySettings = RefinerySettings(),
         vaultRoot: URL? = nil,
         recordsMicrophoneInNotes: Bool = true,
-        hasCompletedSetup: Bool = false
+        hasCompletedSetup: Bool = false,
+        noteTemplates: [NoteTemplate] = NoteTemplate.defaults,
+        remindsBeforeMeetings: Bool = true,
+        reminderMinutesBefore: Int = 5
     ) {
         self.pausesMediaDuringDictation = pausesMediaDuringDictation
         self.inputDevice = inputDevice
@@ -28,5 +35,8 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         self.vaultRoot = vaultRoot
         self.recordsMicrophoneInNotes = recordsMicrophoneInNotes
         self.hasCompletedSetup = hasCompletedSetup
+        self.noteTemplates = noteTemplates
+        self.remindsBeforeMeetings = remindsBeforeMeetings
+        self.reminderMinutesBefore = reminderMinutesBefore
     }
 }

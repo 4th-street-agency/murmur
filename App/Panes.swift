@@ -274,6 +274,29 @@ struct SettingsPane: View {
                 }
             }
 
+            SettingsGroup(title: "Meetings") {
+                SettingsRow(
+                    title: "Remind me before a meeting",
+                    detail: "A notification shortly before each calendar meeting, with a button that opens a note already titled for it."
+                ) {
+                    Toggle("", isOn: $settings.document.remindsBeforeMeetings)
+                        .toggleStyle(.switch)
+                }
+                SettingsRow(
+                    title: "How early",
+                    detail: "Long enough to open the note and settle, short enough that you have not moved on.",
+                    showsDivider: false
+                ) {
+                    Picker("", selection: $settings.document.reminderMinutesBefore) {
+                        ForEach([1, 2, 5, 10, 15], id: \.self) { minutes in
+                            Text("\(minutes) min").tag(minutes)
+                        }
+                    }
+                    .frame(width: 110)
+                    .disabled(!settings.document.remindsBeforeMeetings)
+                }
+            }
+
             SettingsGroup(title: "Setup") {
                 SettingsRow(
                     title: "Run setup again",
