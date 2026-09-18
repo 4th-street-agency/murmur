@@ -1,6 +1,7 @@
 import AudioCapture
 import CalendarKit
 import Dictation
+import Intelligence
 import MurmurCore
 import SpeechCore
 import SwiftUI
@@ -21,8 +22,11 @@ final class NotetakerModel: ObservableObject {
     var vaultRoot: URL = DictationSettings.defaultVaultRoot { didSet { refresh() } }
     var includesMicrophone = true
 
+    @Published private(set) var isSummarising = false
+
     private var recorder: SystemAudioRecorder?
     private let transcriber: Transcriber
+    private let summarizer = FoundationModelsSummarizer()
 
     init(transcriber: Transcriber = ParakeetTranscriber(version: .englishOnly)) {
         self.transcriber = transcriber
@@ -109,6 +113,36 @@ final class NotetakerModel: ObservableObject {
             status = "Could not transcribe. \(error.localizedDescription)"
         }
         save()
+    }
+
+    var canSummarise: Bool {
+        !isSummarising
+            && !(note.thoughts.isEmpty && note.transcript.isEmpty)
+    }
+
+    var summariserUnavailableReason: String? { summarizer.unavailableReason }
+
+    /// Writes the deliverable from the thoughts and the transcript together.
+    func generateSummary() {
+        guard canSummarise else { return }
+        isSummarising = true
+        status = "Writing the summary…"
+        let note = self.note
+        Task {
+            do {
+                let summary = try await summarizer.summarise(
+                    title: note.displayTitle,
+                    thoughts: note.thoughts,
+                    transcript: note.transcript
+                )
+                self.note.summary = summary
+                status = "Summary ready"
+                save()
+            } catch {
+                status = error.localizedDescription
+            }
+            isSummarising = false
+        }
     }
 
     func save() {
@@ -235,6 +269,7 @@ private struct NoteRow: View {
 private enum NoteTab: String, CaseIterable, Identifiable {
     case thoughts = "My thoughts"
     case transcript = "Transcript"
+    case summary = "Summary"
     var id: String { rawValue }
 }
 
@@ -334,6 +369,54 @@ private struct NoteDetail: View {
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             }
+        case .summary:
+            summaryTab
+        }
+    }
+
+    @ViewBuilder private var summaryTab: some View {
+        if let reason = model.summariserUnavailableReason {
+            // Said plainly rather than leaving a button that does nothing.
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Summaries are unavailable").font(.system(size: 15, weight: .semibold))
+                Text(reason).font(.callout).foregroundStyle(.secondary)
+            }
+            .padding(.top, 8)
+        } else if model.note.summary.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Turn this note into a finished piece: an overview, the key points, what was decided, and who is doing what.")
+                    .font(.system(size: 14)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(model.isSummarising ? "Writing…" : "Write summary") {
+                    model.generateSummary()
+                }
+                .buttonStyle(PrimaryPill())
+                .disabled(!model.canSummarise)
+                Text("Runs on this Mac. Nothing is uploaded.")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            .padding(.top, 8)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ScrollView {
+                    // Rendered, not raw: this is the deliverable, not a source file.
+                    Text(LocalizedStringKey(model.note.summary))
+                        .font(.system(size: 14))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                HStack(spacing: 10) {
+                    Button(model.isSummarising ? "Writing…" : "Rewrite") {
+                        model.generateSummary()
+                    }
+                    .disabled(!model.canSummarise)
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(model.note.summary, forType: .string)
+                    }
+                }
+            }
+            .padding(.top, 8)
         }
     }
 

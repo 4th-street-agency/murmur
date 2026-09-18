@@ -43,3 +43,41 @@ struct RawTextRenderingTests {
         #expect(!entry.contains("> line two"))
     }
 }
+
+/// The note file is the only storage, so everything shown in the app has to survive a
+/// round trip through it.
+struct NoteRoundTripTests {
+    private func note() -> Note {
+        Note(
+            title: "Isaac x Trevor",
+            startedAt: Date(timeIntervalSince1970: 0),
+            thoughts: "warranty pages\n- vendor + ours",
+            transcript: "Trevor: structure by job type.",
+            summary: "### Overview\nPlanned the warranty pages.\n\n### Decisions\n- By job type"
+        )
+    }
+
+    @Test func everySectionSurvivesBeingWrittenAndReadBack() throws {
+        let original = note()
+        let parsed = try #require(NoteWriter.parse(NoteWriter.markdown(for: original)))
+        #expect(parsed.title == original.title)
+        #expect(parsed.thoughts == original.thoughts)
+        #expect(parsed.transcript == original.transcript)
+        #expect(parsed.summary == original.summary)
+    }
+
+    /// The summary carries its own headings. They are level three precisely so the note's
+    /// own level two sections stay the outline, and a level three here would otherwise be
+    /// read as starting a new section and swallow the rest of the file.
+    @Test func theSummarysOwnHeadingsDoNotSplitTheNote() throws {
+        let parsed = try #require(NoteWriter.parse(NoteWriter.markdown(for: note())))
+        #expect(parsed.summary.contains("### Decisions"))
+        #expect(parsed.transcript == "Trevor: structure by job type.")
+    }
+
+    @Test func aNoteWithNoSummaryRendersNoSummarySection() {
+        var plain = note()
+        plain.summary = ""
+        #expect(!NoteWriter.markdown(for: plain).contains("## Summary"))
+    }
+}

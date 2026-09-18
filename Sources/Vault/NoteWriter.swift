@@ -9,17 +9,21 @@ public struct Note: Sendable, Equatable {
     public var thoughts: String
     /// Transcribed from the captured audio.
     public var transcript: String
+    /// The finished deliverable, written from the thoughts and the transcript together.
+    public var summary: String
 
     public init(
         title: String = "",
         startedAt: Date = Date(),
         thoughts: String = "",
-        transcript: String = ""
+        transcript: String = "",
+        summary: String = ""
     ) {
         self.title = title
         self.startedAt = startedAt
         self.thoughts = thoughts
         self.transcript = transcript
+        self.summary = summary
     }
 
     /// What the file is called when the note has no title yet.
@@ -115,6 +119,7 @@ public actor NoteWriter {
         func text(_ key: String) -> String {
             (body[key] ?? []).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        note.summary = text("Summary")
         note.thoughts = text("My thoughts")
         note.transcript = text("Transcript")
         return note
@@ -132,6 +137,9 @@ public actor NoteWriter {
         # \(note.displayTitle)
 
         """
+        if !note.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            out += "\n## Summary\n\n\(note.summary)\n"
+        }
         if !note.thoughts.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             out += "\n## My thoughts\n\n\(note.thoughts)\n"
         }

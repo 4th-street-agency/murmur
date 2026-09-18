@@ -17,6 +17,7 @@ let package = Package(
         .library(name: "Dictation", targets: ["Dictation"]),
         .library(name: "SettingsKit", targets: ["SettingsKit"]),
         .library(name: "CalendarKit", targets: ["CalendarKit"]),
+        .library(name: "Intelligence", targets: ["Intelligence"]),
     ],
     dependencies: [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.15.7")
@@ -41,6 +42,7 @@ let package = Package(
         ]),
         .target(name: "SettingsKit", dependencies: ["MurmurCore", "Refinery"]),
         .target(name: "CalendarKit", dependencies: ["MurmurCore"]),
+        .target(name: "Intelligence", dependencies: ["MurmurCore"]),
         .testTarget(name: "MurmurCoreTests", dependencies: ["MurmurCore"]),
         .testTarget(name: "SpeechCoreTests", dependencies: ["SpeechCore"]),
         .testTarget(name: "AudioCaptureTests", dependencies: ["AudioCapture"]),
@@ -53,5 +55,6 @@ let package = Package(
         .testTarget(name: "DictationTests", dependencies: ["Dictation"]),
         .testTarget(name: "SettingsKitTests", dependencies: ["SettingsKit"]),
         .testTarget(name: "CalendarKitTests", dependencies: ["CalendarKit"]),
+        .testTarget(name: "IntelligenceTests", dependencies: ["Intelligence"]),
     ]
 )
