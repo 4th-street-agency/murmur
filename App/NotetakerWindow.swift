@@ -1,4 +1,5 @@
 import AudioCapture
+import CalendarKit
 import Dictation
 import MurmurCore
 import SpeechCore
@@ -36,6 +37,19 @@ final class NotetakerModel: ObservableObject {
     func newNote() {
         note = Note()
         status = "Ready"
+    }
+
+    /// Begins a note for a meeting, titled and stamped with who is in it.
+    ///
+    /// The attendees go into the thoughts pane rather than a separate field, so the note
+    /// stays a plain Markdown file with nothing hidden in a database.
+    func startNote(from meeting: Meeting) {
+        var seeded = Note(title: meeting.title, startedAt: Date())
+        if !meeting.attendees.isEmpty {
+            seeded.thoughts = "Attendees: " + meeting.attendees.joined(separator: ", ") + "\n\n"
+        }
+        note = seeded
+        status = "Started from your calendar"
     }
 
     func open(_ note: Note) {
@@ -114,7 +128,7 @@ final class NotetakerModel: ObservableObject {
 
 struct NotetakerPane: View {
     @ObservedObject var settings: AppSettings
-    @StateObject private var model = NotetakerModel()
+    @ObservedObject var model: NotetakerModel
 
     var body: some View {
         HSplitView {

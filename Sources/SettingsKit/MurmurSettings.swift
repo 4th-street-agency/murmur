@@ -11,18 +11,22 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
     public var vaultRoot: URL?
     /// Mix this Mac's microphone into note recordings, so a meeting captures both sides.
     public var recordsMicrophoneInNotes: Bool
+    /// Whether the user has been through setup. False on a fresh install.
+    public var hasCompletedSetup: Bool
 
     public init(
         pausesMediaDuringDictation: Bool = true,
         inputDevice: InputDeviceSetting = .systemDefault,
         refinery: RefinerySettings = RefinerySettings(),
         vaultRoot: URL? = nil,
-        recordsMicrophoneInNotes: Bool = true
+        recordsMicrophoneInNotes: Bool = true,
+        hasCompletedSetup: Bool = false
     ) {
         self.pausesMediaDuringDictation = pausesMediaDuringDictation
         self.inputDevice = inputDevice
         self.refinery = refinery
         self.vaultRoot = vaultRoot
         self.recordsMicrophoneInNotes = recordsMicrophoneInNotes
+        self.hasCompletedSetup = hasCompletedSetup
     }
 }

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The sections of the app.
 enum Pane: String, CaseIterable, Identifiable {
-    case dictation, notetaker, dictionary, snippets, settings
+    case dictation, notetaker, meetings, dictionary, snippets, settings
 
     var id: String { rawValue }
 
@@ -10,6 +10,7 @@ enum Pane: String, CaseIterable, Identifiable {
         switch self {
         case .dictation: "Dictation"
         case .notetaker: "Notetaker"
+        case .meetings: "Meetings"
         case .dictionary: "Dictionary"
         case .snippets: "Snippets"
         case .settings: "Settings"
@@ -20,6 +21,7 @@ enum Pane: String, CaseIterable, Identifiable {
         switch self {
         case .dictation: "mic"
         case .notetaker: "record.circle"
+        case .meetings: "calendar"
         case .dictionary: "character.book.closed"
         case .snippets: "scissors"
         case .settings: "gearshape"
@@ -27,7 +29,7 @@ enum Pane: String, CaseIterable, Identifiable {
     }
 
     /// Settings sits apart at the bottom, the way it does in most apps of this shape.
-    static var primary: [Pane] { [.dictation, .notetaker, .dictionary, .snippets] }
+    static var primary: [Pane] { [.dictation, .notetaker, .meetings, .dictionary, .snippets] }
 }
 
 struct Sidebar: View {
