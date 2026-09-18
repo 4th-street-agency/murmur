@@ -24,6 +24,14 @@ final class NotetakerModel: ObservableObject {
     var includesMicrophone = true
 
     @Published private(set) var isSummarising = false
+    /// Why summaries are unavailable, or nil when they work.
+    ///
+    /// Held as state rather than asked for while a view is being built. Reading
+    /// `SystemLanguageModel.default.availability` inside a body puts a system framework
+    /// call on the layout path, re-run on every pass, and a view body has to be cheap and
+    /// free of side effects. Resolved once, here, and published.
+    @Published private(set) var summariserUnavailableReason: String?
+    @Published private(set) var hasCheckedSummariser = false
     /// Whether this note came from the calendar. Meeting notes summarise themselves when
     /// the recording stops, because a meeting has a natural end and a summary is the whole
     /// point of having recorded it. A note you started by hand does not: you may be mid
@@ -133,10 +141,16 @@ final class NotetakerModel: ObservableObject {
 
     var canSummarise: Bool {
         !isSummarising
+            && summariserUnavailableReason == nil
             && !(note.thoughts.isEmpty && note.transcript.isEmpty)
     }
 
-    var summariserUnavailableReason: String? { summarizer.unavailableReason }
+    /// Works out whether summaries are possible, away from any view.
+    func checkSummariser() {
+        guard !hasCheckedSummariser else { return }
+        hasCheckedSummariser = true
+        summariserUnavailableReason = summarizer.unavailableReason
+    }
 
     /// Writes the deliverable from the thoughts and the transcript together.
     func generateSummary() {
@@ -337,6 +351,7 @@ private struct NoteDetail: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.horizontal, 28)
                 .padding(.top, 16)
+                .task { model.checkSummariser() }
 
             bottomBar
         }
@@ -401,7 +416,9 @@ private struct NoteDetail: View {
     }
 
     @ViewBuilder private var summaryTab: some View {
-        if let reason = model.summariserUnavailableReason {
+        if !model.hasCheckedSummariser {
+            Text("Checking…").font(.callout).foregroundStyle(.tertiary).padding(.top, 8)
+        } else if let reason = model.summariserUnavailableReason {
             // Said plainly rather than leaving a button that does nothing.
             VStack(alignment: .leading, spacing: 8) {
                 Text("Summaries are unavailable").font(.system(size: 15, weight: .semibold))
@@ -434,8 +451,7 @@ private struct NoteDetail: View {
                     // this app does not control. Plain text is the fallback, because a
                     // summary that renders without its bullets is still readable, and one
                     // that does not render at all is not.
-                    Text(Self.rendered(model.note.summary))
-                        .font(.system(size: 14))
+                    SummaryText(markdown: model.note.summary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
@@ -452,14 +468,6 @@ private struct NoteDetail: View {
             }
             .padding(.top, 8)
         }
-    }
-
-    /// Markdown when it parses, the original text when it does not.
-    static func rendered(_ markdown: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: markdown,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(markdown)
     }
 
     private var bottomBar: some View {
@@ -512,5 +520,90 @@ private struct RecordPill: View {
         }
         .buttonStyle(.plain)
         .keyboardShortcut("r", modifiers: [.command])
+    }
+}
+
+/// A generated summary, rendered as blocks.
+///
+/// Headings are handled a line at a time rather than by handing the whole string to
+/// `AttributedString`'s full Markdown parser. That parser collapses the blank lines
+/// between sections, and the blank lines are most of a summary's shape. Each line is
+/// parsed for *inline* Markdown only, and its own prefix chooses the font.
+///
+/// Nothing here goes near `LocalizedStringKey`, which treats its contents as a format
+/// string. Model output is data, and a percent sign in data is not a format specifier.
+struct SummaryText: View {
+    let markdown: String
+
+    private struct Block: Identifiable {
+        let id: Int
+        let text: AttributedString
+        let font: Font
+        let topPadding: CGFloat
+        let leadingPadding: CGFloat
+    }
+
+    /// Inline Markdown when it parses, the line itself when it does not.
+    ///
+    /// A summary that renders without its bold is still readable. One that renders as
+    /// nothing is not, so parse failure falls back to the text rather than to empty.
+    private static func inline(_ line: String) -> AttributedString {
+        (try? AttributedString(
+            markdown: line,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(line)
+    }
+
+    private var blocks: [Block] {
+        var out: [Block] = []
+        for raw in markdown.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            let isFirst = out.isEmpty
+
+            if let body = line.dropPrefix("### ") {
+                out.append(Block(id: out.count, text: Self.inline(String(body)),
+                                 font: .system(size: 14, weight: .semibold),
+                                 topPadding: isFirst ? 0 : 16, leadingPadding: 0))
+            } else if let body = line.dropPrefix("## ") {
+                out.append(Block(id: out.count, text: Self.inline(String(body)),
+                                 font: .system(size: 16, weight: .semibold),
+                                 topPadding: isFirst ? 0 : 18, leadingPadding: 0))
+            } else if let body = line.dropPrefix("# ") {
+                out.append(Block(id: out.count, text: Self.inline(String(body)),
+                                 font: .system(size: 19, weight: .bold),
+                                 topPadding: isFirst ? 0 : 20, leadingPadding: 0))
+            } else if let body = line.dropPrefix("- ") ?? line.dropPrefix("* ") {
+                var bullet = AttributedString("•   ")
+                bullet.append(Self.inline(String(body)))
+                out.append(Block(id: out.count, text: bullet,
+                                 font: .system(size: 14),
+                                 topPadding: 3, leadingPadding: 2))
+            } else {
+                out.append(Block(id: out.count, text: Self.inline(line),
+                                 font: .system(size: 14),
+                                 topPadding: isFirst ? 0 : 6, leadingPadding: 0))
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(blocks) { block in
+                Text(block.text)
+                    .font(block.font)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, block.topPadding)
+                    .padding(.leading, block.leadingPadding)
+            }
+        }
+    }
+}
+
+private extension String {
+    /// The rest of the line when it starts with `prefix`, otherwise nil.
+    func dropPrefix(_ prefix: String) -> Substring? {
+        hasPrefix(prefix) ? dropFirst(prefix.count) : nil
     }
 }
