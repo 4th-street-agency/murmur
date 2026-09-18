@@ -23,6 +23,11 @@ final class NotetakerModel: ObservableObject {
     var includesMicrophone = true
 
     @Published private(set) var isSummarising = false
+    /// Whether this note came from the calendar. Meeting notes summarise themselves when
+    /// the recording stops, because a meeting has a natural end and a summary is the whole
+    /// point of having recorded it. A note you started by hand does not: you may be mid
+    /// thought, and writing over it uninvited would be presumptuous.
+    private var startedFromMeeting = false
 
     private var recorder: SystemAudioRecorder?
     private let transcriber: Transcriber
@@ -41,6 +46,7 @@ final class NotetakerModel: ObservableObject {
 
     func newNote() {
         note = Note()
+        startedFromMeeting = false
         isEditing = true
         status = "Ready"
     }
@@ -55,6 +61,7 @@ final class NotetakerModel: ObservableObject {
             seeded.thoughts = "Attendees: " + meeting.attendees.joined(separator: ", ") + "\n\n"
         }
         note = seeded
+        startedFromMeeting = true
         isEditing = true
         status = "Started from your calendar"
     }
@@ -62,6 +69,7 @@ final class NotetakerModel: ObservableObject {
     func open(_ note: Note) {
         guard !isRecording else { return }
         self.note = note
+        startedFromMeeting = false
         isEditing = true
         status = "Opened"
     }
@@ -108,6 +116,11 @@ final class NotetakerModel: ObservableObject {
                 // Appended, not replaced: one note can hold several recorded stretches.
                 note.transcript += note.transcript.isEmpty ? text : "\n\n\(text)"
                 status = "Transcribed \(Int(samples.duration)) seconds"
+                save()
+                if startedFromMeeting, summarizer.isAvailable {
+                    generateSummary()
+                    return
+                }
             }
         } catch {
             status = "Could not transcribe. \(error.localizedDescription)"

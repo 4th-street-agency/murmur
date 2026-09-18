@@ -5,7 +5,17 @@ import Testing
 /// These run against the real machine's audio, so they assert invariants rather than
 /// particular values, except the one that matters: audible output must produce non-silent
 /// samples, and silence must not.
+///
+/// The one test that needs real sound speaks out loud through the speakers, which is
+/// startling when it fires during an ordinary `swift test` and indistinguishable from the
+/// app itself having made the noise. It is therefore opt-in:
+///
+///     MURMUR_AUDIO_TESTS=1 swift test --filter SystemAudioRecorderTests
 struct SystemAudioRecorderTests {
+    static var audibleTestsEnabled: Bool {
+        ProcessInfo.processInfo.environment["MURMUR_AUDIO_TESTS"] == "1"
+    }
+
     private func speak(_ text: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
@@ -17,7 +27,8 @@ struct SystemAudioRecorderTests {
         #expect(await SystemAudioRecorder().isRecording == false)
     }
 
-    @Test func itCapturesAudibleSystemAudio() async throws {
+    @Test(.enabled(if: SystemAudioRecorderTests.audibleTestsEnabled))
+    func itCapturesAudibleSystemAudio() async throws {
         let recorder = SystemAudioRecorder()
         try await recorder.start { _ in }
         #expect(await recorder.isRecording)
