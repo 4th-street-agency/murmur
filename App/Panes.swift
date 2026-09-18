@@ -15,7 +15,7 @@ struct PaneCanvas<Content: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) { content() }
                 .padding(36)
-                .frame(maxWidth: 900, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -31,6 +31,12 @@ struct MainWindow: View {
                 .background(Theme.canvas)
         }
         .background(Theme.canvas)
+        // The title bar said "Murmur", which the sidebar's own header already says two
+        // inches below it. Dropping the title and the toolbar's background leaves the
+        // strip as plain canvas, so the window reads as one surface with breathing room
+        // at the top rather than as a labelled bar stacked on a sheet.
+        .toolbar(removing: .title)
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .frame(minWidth: 980, minHeight: 620)
         .onAppear { showingSetup = !settings.document.hasCompletedSetup }
         .sheet(isPresented: $showingSetup) {
