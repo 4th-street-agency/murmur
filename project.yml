@@ -18,6 +18,8 @@ targets:
         CFBundleShortVersionString: "0.1.0"
         LSMinimumSystemVersion: "26.0"
         NSMicrophoneUsageDescription: "Murmur listens when you hold the dictation key, and turns what you say into text on this Mac."
+        NSAudioCaptureUsageDescription: "Murmur records what this Mac plays so it can transcribe a meeting on-device."
+        NSSystemAudioCaptureUsageDescription: "Murmur records what this Mac plays so it can transcribe a meeting on-device."
     entitlements:
       path: App/Murmur.entitlements
     dependencies:
