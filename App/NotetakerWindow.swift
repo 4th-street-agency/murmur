@@ -154,6 +154,33 @@ final class NotetakerModel: ObservableObject {
         save()
     }
 
+    /// Moves any note, open or not. This is what a drag onto a folder tile calls.
+    ///
+    /// Writes the note to its new home and lets the writer delete the file it came from,
+    /// which is the same path a retitle takes. Nothing is moved with `FileManager`
+    /// directly: the note's contents decide its filename, so a move is a save.
+    func move(_ note: Note, to folder: String?) {
+        guard note.folder != folder else { return }
+        var moved = note
+        moved.folder = folder
+        let writer = self.writer
+        Task {
+            do {
+                let url = try await writer.save(moved)
+                // If the note that just moved is also the one open in the editor, the
+                // editor's copy has to learn where it went, or its next save would write
+                // it back to the folder it was dragged out of.
+                if self.note.fileURL == note.fileURL {
+                    self.note.folder = folder
+                    self.note.fileURL = url
+                }
+                refresh()
+            } catch {
+                problem = "Could not move the note. \(error.localizedDescription)"
+            }
+        }
+    }
+
     // MARK: - Recording
 
     func toggleRecording() {
@@ -338,7 +365,8 @@ private struct NoteList: View {
                     settings: settings,
                     counts: counts,
                     open: { openFolder = $0 },
-                    create: { makingFolder = true }
+                    create: { makingFolder = true },
+                    accept: fileNotes
                 )
             }
 
@@ -437,6 +465,22 @@ private struct NoteList: View {
         return "No notes yet. Start one, or open a meeting from your calendar."
     }
 
+    /// Files dropped notes into a folder.
+    ///
+    /// A reference is resolved against the notes currently loaded rather than trusted.
+    /// Anything that does not name a note this list knows about is refused, so the drop
+    /// fails visibly instead of writing somewhere unexpected.
+    private func fileNotes(_ references: [NoteReference], into folder: String) -> Bool {
+        let paths = Set(references.map(\.path))
+        let matches = model.notes.filter { note in
+            guard let url = note.fileURL else { return false }
+            return paths.contains(url.standardizedFileURL.path)
+        }
+        guard !matches.isEmpty else { return false }
+        for note in matches { model.move(note, to: folder) }
+        return true
+    }
+
     /// How many notes each folder holds, so a tile can say so without a second read.
     private var counts: [String: Int] {
         model.notes.reduce(into: [:]) { out, note in
@@ -506,6 +550,8 @@ private struct FolderRow: View {
     let counts: [String: Int]
     let open: (String) -> Void
     let create: () -> Void
+    /// Files the dragged notes into the named folder. False when none were recognised.
+    let accept: ([NoteReference], String) -> Bool
 
     /// How many folders the row shows before it stops. One row, no wrapping and no
     /// scrolling: this is a shelf you glance at, and a shelf that grows a second row has
@@ -522,8 +568,10 @@ private struct FolderRow: View {
                     FolderTile(
                         name: name,
                         symbol: settings.document.folder(named: name).symbol,
-                        count: counts[name] ?? 0
-                    ) { open(name) }
+                        count: counts[name] ?? 0,
+                        open: { open(name) },
+                        accept: { accept($0, name) }
+                    )
                 }
                 NewFolderTile(action: create)
                 Spacer(minLength: 0)
@@ -540,13 +588,16 @@ private struct FolderTile: View {
     let symbol: String
     let count: Int
     let open: () -> Void
+    let accept: ([NoteReference]) -> Bool
+
+    @State private var targeted = false
 
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: symbol)
+                Image(systemName: targeted ? "folder.fill.badge.plus" : symbol)
                     .font(.system(size: 16))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(targeted ? Color.accentColor : .secondary)
                 Spacer(minLength: 0)
                 Text(name)
                     .font(.system(size: 13, weight: .medium))
@@ -559,14 +610,25 @@ private struct FolderTile: View {
             .padding(12)
             .frame(width: 132, height: 104, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: Theme.groupRadius).fill(Theme.inset)
+                RoundedRectangle(cornerRadius: Theme.groupRadius)
+                    .fill(targeted ? Color.accentColor.opacity(0.12) : Theme.inset)
                     .overlay(
                         RoundedRectangle(cornerRadius: Theme.groupRadius)
-                            .strokeBorder(Theme.hairline, lineWidth: 1))
+                            .strokeBorder(
+                                targeted ? Color.accentColor : Theme.hairline,
+                                lineWidth: targeted ? 2 : 1))
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // The whole tile is the target, not just its text, because a folder being aimed
+        // at during a drag is a 132pt square and should behave like one.
+        .dropDestination(for: NoteReference.self) { references, _ in
+            accept(references)
+        } isTargeted: { targeted in
+            self.targeted = targeted
+        }
+        .animation(.easeOut(duration: 0.12), value: targeted)
     }
 }
 
@@ -713,6 +775,30 @@ private struct NoteRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // A note with no file behind it has never been saved and has nothing to move, so
+        // it is not offered as something that can be picked up.
+        .modifier(DraggableNote(note: note))
+    }
+}
+
+/// Makes a row draggable when, and only when, the note exists on disk.
+private struct DraggableNote: ViewModifier {
+    let note: Note
+
+    func body(content: Content) -> some View {
+        if let reference = NoteReference(note) {
+            content.draggable(reference) {
+                // What follows the cursor: the note's name, not a snapshot of the row,
+                // which at full width would cover the folders being aimed at.
+                Label(note.displayTitle, systemImage: "doc.text")
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(.background))
+            }
+        } else {
+            content
+        }
     }
 }
 

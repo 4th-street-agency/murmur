@@ -22,6 +22,14 @@ targets:
         NSCalendarsFullAccessUsageDescription: "Murmur reads your calendar so a meeting note starts with the right title and the right people."
         NSAudioCaptureUsageDescription: "Murmur records what this Mac plays so it can transcribe a meeting on-device."
         NSSystemAudioCaptureUsageDescription: "Murmur records what this Mac plays so it can transcribe a meeting on-device."
+        # Declared so dragging a note carries a type only Murmur understands. Without it
+        # the drag would have to travel as text or a file URL, which would let any stray
+        # text land on a folder and would let a note row be dragged out into other apps.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.isaacwinters.murmur.note-reference
+            UTTypeDescription: Murmur note
+            UTTypeConformsTo:
+              - public.data
     entitlements:
       path: App/Murmur.entitlements
     dependencies:
