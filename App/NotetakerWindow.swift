@@ -426,7 +426,15 @@ private struct NoteDetail: View {
             VStack(alignment: .leading, spacing: 10) {
                 ScrollView {
                     // Rendered, not raw: this is the deliverable, not a source file.
-                    Text(LocalizedStringKey(model.note.summary))
+                    //
+                    // Parsed as Markdown rather than handed to LocalizedStringKey. That
+                    // type treats its contents as a format string, so a summary containing
+                    // a percent sign, which a model writing about numbers will produce
+                    // sooner or later, is an undefined format specifier applied to data
+                    // this app does not control. Plain text is the fallback, because a
+                    // summary that renders without its bullets is still readable, and one
+                    // that does not render at all is not.
+                    Text(Self.rendered(model.note.summary))
                         .font(.system(size: 14))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -444,6 +452,14 @@ private struct NoteDetail: View {
             }
             .padding(.top, 8)
         }
+    }
+
+    /// Markdown when it parses, the original text when it does not.
+    static func rendered(_ markdown: String) -> AttributedString {
+        (try? AttributedString(
+            markdown: markdown,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(markdown)
     }
 
     private var bottomBar: some View {
