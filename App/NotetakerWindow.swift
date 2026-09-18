@@ -11,6 +11,7 @@ import Vault
 final class NotetakerModel: ObservableObject {
     @Published var note = Note()
     @Published private(set) var notes: [Note] = []
+    @Published var isEditing = false
     @Published private(set) var isRecording = false
     @Published private(set) var status = "Ready"
     @Published private(set) var level: Float = 0
@@ -36,6 +37,7 @@ final class NotetakerModel: ObservableObject {
 
     func newNote() {
         note = Note()
+        isEditing = true
         status = "Ready"
     }
 
@@ -49,12 +51,14 @@ final class NotetakerModel: ObservableObject {
             seeded.thoughts = "Attendees: " + meeting.attendees.joined(separator: ", ") + "\n\n"
         }
         note = seeded
+        isEditing = true
         status = "Started from your calendar"
     }
 
     func open(_ note: Note) {
         guard !isRecording else { return }
         self.note = note
+        isEditing = true
         status = "Opened"
     }
 
@@ -131,9 +135,12 @@ struct NotetakerPane: View {
     @ObservedObject var model: NotetakerModel
 
     var body: some View {
-        HSplitView {
-            noteList
-            editor
+        Group {
+            if model.isEditing {
+                NoteDetail(model: model)
+            } else {
+                NoteList(model: model)
+            }
         }
         .onAppear {
             model.vaultRoot = settings.vaultRoot
@@ -145,132 +152,243 @@ struct NotetakerPane: View {
             model.includesMicrophone = new
         }
     }
+}
 
-    private var noteList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("My notes").font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Button {
-                    model.newNote()
-                } label: {
-                    Label("New note", systemImage: "plus")
-                }
-                .buttonStyle(.borderless)
-                .help("Start a new note")
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            Divider()
+// MARK: - List
 
-            if model.notes.isEmpty {
-                Text("No notes yet.")
-                    .font(.callout).foregroundStyle(.tertiary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .padding(14)
-            } else {
-                List(model.notes, id: \.startedAt) { note in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(note.displayTitle).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                        Text(note.startedAt, format: .dateTime.month().day().hour().minute())
-                            .font(.caption).foregroundStyle(.secondary)
+private struct NoteList: View {
+    @ObservedObject var model: NotetakerModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    PaneHeader(title: "Notetaker")
+                    Spacer()
+                    Button {
+                        model.newNote()
+                    } label: {
+                        Label("New note", systemImage: "plus")
                     }
-                    .padding(.vertical, 3)
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.open(note) }
+                    .buttonStyle(.borderedProminent)
                 }
-                .listStyle(.inset)
-            }
-        }
-        .frame(minWidth: 220, idealWidth: 260, maxWidth: 340)
-    }
 
-    private var editor: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                TextField("Untitled note", text: $model.note.title)
-                    .textFieldStyle(.plain)
-                    // A serif title, so a note reads as a document rather than a form.
-                    .font(.system(size: 22, weight: .semibold, design: .serif))
-                    .onSubmit { model.save() }
-
-                Spacer()
-
-                if model.isRecording { LevelBar(level: model.level) }
-
-                Button {
-                    model.toggleRecording()
-                } label: {
-                    Label(
-                        model.isRecording ? "Stop" : "Record",
-                        systemImage: model.isRecording ? "stop.fill" : "record.circle"
-                    )
-                }
-                .keyboardShortcut("r", modifiers: [.command])
-                .tint(model.isRecording ? .red : .accentColor)
-            }
-            .padding(14)
-
-            Divider()
-
-            HSplitView {
-                section("My thoughts") {
-                    TextEditor(text: $model.note.thoughts)
-                        .font(.system(size: 13, design: .monospaced))
-                        .scrollContentBackground(.hidden)
-                }
-                section("Transcript") {
-                    if model.note.transcript.isEmpty {
-                        Text("What this Mac plays, and your microphone, will be transcribed here.")
-                            .font(.system(size: 13)).foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    } else {
-                        ScrollView {
-                            Text(model.note.transcript)
-                                .font(.system(size: 13)).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                if model.notes.isEmpty {
+                    Text("No notes yet. Start one, or open a meeting from your calendar.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .padding(.top, 8)
+                } else {
+                    Text("My notes")
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.top, 4)
+                    ForEach(grouped, id: \.0) { day, notes in
+                        Text(day.uppercased())
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 6)
+                        ForEach(notes, id: \.startedAt) { note in
+                            NoteRow(note: note) { model.open(note) }
                         }
                     }
                 }
             }
-
-            Divider()
-
-            HStack {
-                Text(model.status).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Reveal note") { model.reveal() }.buttonStyle(.link).font(.caption)
-                Button("Save") { model.save() }.keyboardShortcut("s", modifiers: [.command])
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
+            .padding(28)
+            .frame(maxWidth: 820, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func section<Content: View>(
-        _ title: String, @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            content()
+    private var grouped: [(String, [Note])] {
+        let calendar = Calendar.current
+        let groups = Dictionary(grouping: model.notes) { note -> String in
+            if calendar.isDateInToday(note.startedAt) { return "Today" }
+            if calendar.isDateInYesterday(note.startedAt) { return "Yesterday" }
+            return note.startedAt.formatted(.dateTime.weekday(.abbreviated).month().day())
         }
-        .padding(12)
-        .frame(minWidth: 260)
+        return groups
+            .sorted { ($0.value.first?.startedAt ?? .distantPast) > ($1.value.first?.startedAt ?? .distantPast) }
+            .map { ($0.key, $0.value) }
     }
 }
 
-/// Eight bars driven by the capture level, so it is visibly recording rather than just a
-/// button that changed colour.
-private struct LevelBar: View {
-    let level: Float
+private struct NoteRow: View {
+    let note: Note
+    let open: () -> Void
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<8, id: \.self) { index in
-                let threshold = Float(index + 1) / 8
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(level >= threshold ? Color.red : Color.secondary.opacity(0.25))
-                    .frame(width: 3, height: 4 + CGFloat(index) * 1.5)
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Image(systemName: note.transcript.isEmpty ? "doc.text" : "waveform")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(note.displayTitle).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                    Text(note.startedAt, format: .dateTime.hour().minute())
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Detail
+
+private enum NoteTab: String, CaseIterable, Identifiable {
+    case thoughts = "My thoughts"
+    case transcript = "Transcript"
+    var id: String { rawValue }
+}
+
+private struct NoteDetail: View {
+    @ObservedObject var model: NotetakerModel
+    @State private var tab: NoteTab = .thoughts
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                model.save()
+                model.isEditing = false
+            } label: {
+                Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                    .frame(width: 28, height: 24)
+            }
+            .buttonStyle(.bordered)
+            .padding(.leading, 28)
+            .padding(.top, 14)
+            .help("Back to your notes")
+
+            // A serif title, so a note reads as a document rather than a form.
+            TextField("Untitled note", text: $model.note.title, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 34, weight: .regular, design: .serif))
+                .lineLimit(1...3)
+                .padding(.horizontal, 28)
+                .padding(.top, 18)
+                .onSubmit { model.save() }
+
+            tabBar.padding(.horizontal, 28).padding(.top, 20)
+            Divider()
+
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.horizontal, 28)
+                .padding(.top, 16)
+
+            bottomBar
+        }
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 22) {
+            ForEach(NoteTab.allCases) { item in
+                let selected = tab == item
+                Button {
+                    tab = item
+                } label: {
+                    VStack(spacing: 6) {
+                        Text(item.rawValue)
+                            .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        // The underline is the indicator, kept in place when inactive so
+                        // the row does not shift as you switch.
+                        Rectangle()
+                            .fill(selected ? Color.primary : Color.clear)
+                            .frame(height: 2)
+                    }
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+            }
+            Spacer()
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch tab {
+        case .thoughts:
+            ZStack(alignment: .topLeading) {
+                if model.note.thoughts.isEmpty {
+                    Text("Write your notes here. Markdown works.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 8).padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: $model.note.thoughts)
+                    .font(.system(size: 14))
+                    .scrollContentBackground(.hidden)
+            }
+        case .transcript:
+            if model.note.transcript.isEmpty {
+                Text("Start recording and what this Mac hears will be transcribed here.")
+                    .font(.system(size: 14)).foregroundStyle(.tertiary)
+                    .padding(.top, 8)
+            } else {
+                ScrollView {
+                    Text(model.note.transcript)
+                        .font(.system(size: 14))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
             }
         }
-        .frame(height: 18)
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 12) {
+            RecordPill(isRecording: model.isRecording, level: model.level) {
+                model.toggleRecording()
+            }
+            Text(model.status).font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button("Reveal") { model.reveal() }.buttonStyle(.link).font(.caption)
+            Button("Save") { model.save() }.keyboardShortcut("s", modifiers: [.command])
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 14)
+    }
+}
+
+/// The record control: a dot that pulses while capturing, in a pill.
+private struct RecordPill: View {
+    let isRecording: Bool
+    let level: Float
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 8) {
+                ZStack {
+                    if isRecording {
+                        Circle()
+                            .fill(Color.red.opacity(0.35))
+                            .frame(width: 11, height: 11)
+                            // Driven by the captured level, so it moves with real sound
+                            // rather than on a timer that would look alive while silent.
+                            .scaleEffect(1 + CGFloat(min(level, 1)) * 1.2)
+                            .animation(.easeOut(duration: 0.12), value: level)
+                    }
+                    Circle()
+                        .fill(isRecording ? Color.red : Color.green)
+                        .frame(width: 11, height: 11)
+                }
+                Text(isRecording ? "Stop" : "Start")
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(
+                Capsule().fill(.background)
+                    .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 1))
+            )
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut("r", modifiers: [.command])
     }
 }
