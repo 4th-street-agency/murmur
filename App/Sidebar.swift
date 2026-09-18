@@ -30,7 +30,8 @@ enum Pane: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Settings sits apart at the bottom, the way it does in most apps of this shape.
+    /// Settings sits apart at the foot of the sidebar: it is where you go to change how the
+    /// app behaves, not one of the things the app does.
     static var primary: [Pane] { [.dictation, .notetaker, .meetings, .dictionary, .snippets, .templates] }
 }
 
@@ -38,30 +39,59 @@ struct Sidebar: View {
     @Binding var selection: Pane
 
     var body: some View {
-        List(selection: $selection) {
-            Section {
-                ForEach(Pane.primary) { pane in
-                    Label(pane.title, systemImage: pane.symbol).tag(pane)
-                }
-            } header: {
-                HStack(spacing: 8) {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 15, weight: .semibold))
-                    Text("Murmur")
-                        .font(.system(size: 17, weight: .semibold))
-                }
-                .foregroundStyle(.primary)
-                .padding(.bottom, 8)
-                .textCase(nil)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "waveform").font(.system(size: 15, weight: .semibold))
+                Text("Murmur").font(.system(size: 17, weight: .semibold))
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+            .padding(.bottom, 14)
+
+            ForEach(Pane.primary) { pane in
+                SidebarRow(pane: pane, selection: $selection)
             }
 
-            Spacer(minLength: 0)
+            // A VStack rather than a List, because a List will not let a spacer push its
+            // last item to the foot of the column.
+            Spacer(minLength: 20)
 
-            Section {
-                Label(Pane.settings.title, systemImage: Pane.settings.symbol).tag(Pane.settings)
-            }
+            Divider().padding(.horizontal, 12).padding(.bottom, 8)
+            SidebarRow(pane: .settings, selection: $selection)
         }
-        .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
+        .padding(.horizontal, 8)
+        .padding(.bottom, 10)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .navigationSplitViewColumnWidth(min: 190, ideal: 212, max: 260)
+    }
+}
+
+private struct SidebarRow: View {
+    let pane: Pane
+    @Binding var selection: Pane
+
+    private var isSelected: Bool { selection == pane }
+
+    var body: some View {
+        Button {
+            selection = pane
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: pane.symbol)
+                    .font(.system(size: 13))
+                    .frame(width: 18)
+                Text(pane.title).font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.rowRadius)
+                    .fill(isSelected ? Theme.card : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

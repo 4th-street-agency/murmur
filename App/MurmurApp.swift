@@ -149,7 +149,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
         UNUserNotificationCenter.current().delegate = self
         MeetingReminders().registerCategory()
         adoptMainWindow()
+        reconcileLoginItem()
         start()
+    }
+
+    /// Makes the system agree with the stored preference.
+    ///
+    /// Registration is tied to the app's path, so a copy that moves, or one that failed to
+    /// register from a build directory, would otherwise stay silently off while the switch
+    /// claimed it was on.
+    private func reconcileLoginItem() {
+        let store = SettingsStore()
+        let wanted = store.load().launchesAtLogin
+        guard wanted != LoginItem.isEnabled else { return }
+        if let problem = LoginItem.setEnabled(wanted) {
+            status = "Could not set launch at login. \(problem)"
+        }
     }
 
     /// Murmur is a background tool with a window, not a window with a background tool.

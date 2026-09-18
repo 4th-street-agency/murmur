@@ -283,6 +283,7 @@ struct SettingsPane: View {
                     Toggle("", isOn: Binding(
                         get: { launchAtLogin },
                         set: { wanted in
+                            settings.document.launchesAtLogin = wanted
                             loginItemProblem = LoginItem.setEnabled(wanted)
                             launchAtLogin = LoginItem.isEnabled
                         }

@@ -16,6 +16,7 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleShortVersionString: "0.1.0"
+        CFBundleIconFile: "AppIcon"
         LSMinimumSystemVersion: "26.0"
         NSMicrophoneUsageDescription: "Murmur listens when you hold the dictation key, and turns what you say into text on this Mac."
         NSCalendarsFullAccessUsageDescription: "Murmur reads your calendar so a meeting note starts with the right title and the right people."

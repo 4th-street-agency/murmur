@@ -17,6 +17,9 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
     public var noteTemplates: [NoteTemplate]
     public var remindsBeforeMeetings: Bool
     public var reminderMinutesBefore: Int
+    /// Start Murmur when the Mac starts. Reconciled with the system at every launch, so
+    /// the stored answer stays the one that matters even if registration failed once.
+    public var launchesAtLogin: Bool
 
     public init(
         pausesMediaDuringDictation: Bool = true,
@@ -27,7 +30,8 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         hasCompletedSetup: Bool = false,
         noteTemplates: [NoteTemplate] = NoteTemplate.defaults,
         remindsBeforeMeetings: Bool = true,
-        reminderMinutesBefore: Int = 5
+        reminderMinutesBefore: Int = 5,
+        launchesAtLogin: Bool = false
     ) {
         self.pausesMediaDuringDictation = pausesMediaDuringDictation
         self.inputDevice = inputDevice
@@ -38,5 +42,6 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         self.noteTemplates = noteTemplates
         self.remindsBeforeMeetings = remindsBeforeMeetings
         self.reminderMinutesBefore = reminderMinutesBefore
+        self.launchesAtLogin = launchesAtLogin
     }
 }
