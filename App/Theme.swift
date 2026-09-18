@@ -169,7 +169,11 @@ struct SettingsGroup<Content: View>: View {
                 Text(title).font(.system(size: 14, weight: .semibold))
             }
             VStack(spacing: 0) { content() }
-                .background(RoundedRectangle(cornerRadius: Theme.groupRadius).fill(Theme.inset))
+                .background(Theme.inset)
+                // Clipped, not merely backed. A row that fills its width paints its own
+                // background over the container's rounded corner unless the container
+                // cuts it, which shows as a square corner sitting inside a round one.
+                .clipShape(RoundedRectangle(cornerRadius: Theme.groupRadius))
         }
     }
 }
@@ -212,7 +216,9 @@ struct BorderedList<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) { content() }
-            .background(RoundedRectangle(cornerRadius: Theme.groupRadius).fill(Theme.card))
+            .background(Theme.card)
+            // Clip before the border, so a selected row's fill cannot escape the corner.
+            .clipShape(RoundedRectangle(cornerRadius: Theme.groupRadius))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.groupRadius)
                     .strokeBorder(Theme.hairline, lineWidth: 1)

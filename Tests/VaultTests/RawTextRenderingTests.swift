@@ -81,3 +81,43 @@ struct NoteRoundTripTests {
         #expect(!NoteWriter.markdown(for: plain).contains("## Summary"))
     }
 }
+
+/// A template body is full of level two headings, and they live inside the thoughts. The
+/// parser has to tell the note's own structure apart from the user's writing, or every
+/// note started from a template loses everything after its first heading on the next save.
+struct TemplateHeadingTests {
+    private func templated() -> Note {
+        Note(
+            title: "Acme discovery call",
+            startedAt: Date(timeIntervalSince1970: 0),
+            thoughts: """
+                Attendees: Trevor, Sara
+
+                ## Who they are
+                - agency
+
+                ## What is in the way
+                - no warranty pages
+
+                ## Next step
+                - send the PDFs
+                """,
+            transcript: "Trevor: by Friday.",
+            summary: "### Overview\nThey need warranty pages."
+        )
+    }
+
+    @Test func aTemplatedNoteKeepsEveryHeadingThroughASaveAndReopen() throws {
+        let parsed = try #require(NoteWriter.parse(NoteWriter.markdown(for: templated())))
+        #expect(parsed.thoughts == templated().thoughts)
+        #expect(parsed.thoughts.contains("## Next step"))
+        #expect(parsed.thoughts.contains("send the PDFs"))
+    }
+
+    @Test func theNotesOwnSectionsStillSeparateCorrectly() throws {
+        let parsed = try #require(NoteWriter.parse(NoteWriter.markdown(for: templated())))
+        #expect(parsed.transcript == "Trevor: by Friday.")
+        #expect(parsed.summary.contains("### Overview"))
+        #expect(!parsed.thoughts.contains("Trevor: by Friday."))
+    }
+}

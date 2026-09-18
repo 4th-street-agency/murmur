@@ -55,6 +55,6 @@ let package = Package(
         .testTarget(name: "DictationTests", dependencies: ["Dictation"]),
         .testTarget(name: "SettingsKitTests", dependencies: ["SettingsKit"]),
         .testTarget(name: "CalendarKitTests", dependencies: ["CalendarKit"]),
-        .testTarget(name: "IntelligenceTests", dependencies: ["Intelligence"]),
+        .testTarget(name: "IntelligenceTests", dependencies: ["Intelligence", "Vault", "CalendarKit"]),
     ]
 )

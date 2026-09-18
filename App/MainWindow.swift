@@ -16,17 +16,15 @@ struct MainWindow: View {
             Sidebar(selection: $selection)
         } detail: {
             detail
-                // The sheet is drawn once, here, rather than by each pane. Its leading
-                // corners are rounded because that edge faces the sidebar and has nothing
-                // to disagree with. The other three meet the window's own rounded edge,
-                // whose radius the window server owns and cannot be read back, so they are
-                // left square: a square corner tucked inside a rounded one disappears,
-                // while two curves of different radii read as a mistake.
+                // The sheet is drawn once, here, rather than by each pane. Only its top
+                // leading corner is rounded: that is the one corner facing into the layout,
+                // with the sidebar beside it and the title bar above. Every other corner
+                // meets an edge of the window, whose own radius is drawn by the window
+                // server and cannot be read back, so rounding them means guessing at a
+                // number and being wrong. A square corner tucked inside a rounded one
+                // disappears; two curves of different radii do not.
                 .background(Theme.card)
-                .clipShape(InnerCorners(
-                    radius: Theme.cardRadius,
-                    corners: [.topLeading, .bottomLeading]
-                ))
+                .clipShape(InnerCorners(radius: Theme.cardRadius, corners: [.topLeading]))
                 .padding(.leading, Theme.sheetInset)
                 .background(Theme.canvas)
         }

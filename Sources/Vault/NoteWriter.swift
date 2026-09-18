@@ -110,7 +110,11 @@ public actor NoteWriter {
         var section = ""
         var body: [String: [String]] = [:]
         for line in lines[min(index + 1, lines.count)...] {
-            if line.hasPrefix("## ") {
+            // Only the note's own three headings start a section. Treating any level two
+            // heading as a boundary silently truncated every note started from a template,
+            // because a template body is full of them: "## Who they are" would end the
+            // thoughts and everything after it was dropped on the next save.
+            if line.hasPrefix("## "), Self.sectionNames.contains(String(line.dropFirst(3))) {
                 section = String(line.dropFirst(3))
                 continue
             }
@@ -124,6 +128,9 @@ public actor NoteWriter {
         note.transcript = text("Transcript")
         return note
     }
+
+    /// The headings that divide a note file. Everything else at any level is content.
+    static let sectionNames: Set<String> = ["Summary", "My thoughts", "Transcript"]
 
     public static func markdown(for note: Note) -> String {
         let stamp = ISO8601DateFormatter().string(from: note.startedAt)
