@@ -127,3 +127,43 @@ struct DictationStatsTests {
         #expect(stats.averageWordsPerTake == 0)
     }
 }
+
+/// The activity chart plots days along an axis, so the days have to be every day rather
+/// than only the ones with something on them.
+struct DictationActivityTests {
+    private func vault(days: [(offset: Int, text: String)]) throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("murmur-activity-\(UUID().uuidString)")
+        let folder = root.appendingPathComponent("dictation", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let naming = DateFormatter()
+        naming.dateFormat = "yyyy-MM-dd"
+        for day in days {
+            let date = Calendar.current.date(byAdding: .day, value: -day.offset, to: Date())!
+            try "---\ntype: dictation\n---\n## 09:00 · Claude · 10s\n\(day.text)\n"
+                .write(to: folder.appendingPathComponent("\(naming.string(from: date)).md"),
+                       atomically: true, encoding: .utf8)
+        }
+        return root
+    }
+
+    @Test func itReturnsOneEntryPerDayInTheWindow() throws {
+        let stats = DictationStatsReader.stats(
+            root: try vault(days: [(0, "today words here"), (5, "older words here")]), days: 14)
+        #expect(stats.days.count == 14)
+    }
+
+    @Test func quietDaysAreZeroRatherThanMissing() throws {
+        let stats = DictationStatsReader.stats(
+            root: try vault(days: [(0, "today words here")]), days: 7)
+        #expect(stats.days.filter { $0.words == 0 }.count == 6)
+        #expect(stats.days.last?.words == 3)
+    }
+
+    @Test func theDaysRunOldestToNewest() throws {
+        let stats = DictationStatsReader.stats(
+            root: try vault(days: [(0, "one two three")]), days: 7)
+        #expect(stats.days == stats.days.sorted { $0.date < $1.date })
+        #expect(Calendar.current.isDateInToday(stats.days.last!.date))
+    }
+}

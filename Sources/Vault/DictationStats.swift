@@ -107,9 +107,16 @@ public enum DictationStatsReader {
         if timedSeconds > 0 {
             stats.wordsPerMinute = Int((Double(timedWords) / (timedSeconds / 60)).rounded())
         }
-        stats.days = byDay
-            .map { DictationStats.Day(date: $0.key, words: $0.value.words, takes: $0.value.takes) }
-            .sorted { $0.date < $1.date }
+        // Every day in the window, including the silent ones. A chart that omits them
+        // spaces its bars by activity rather than by date, so the axis stops being time.
+        stats.days = (0..<days).reversed().compactMap { offset in
+            guard let date = calendar.date(
+                byAdding: .day, value: -offset, to: calendar.startOfDay(for: now))
+            else { return nil }
+            let found = byDay[date]
+            return DictationStats.Day(
+                date: date, words: found?.words ?? 0, takes: found?.takes ?? 0)
+        }
         stats.topWords = top(wordCounts, limit: 12)
         stats.topApps = top(appCounts, limit: 6)
         return stats

@@ -74,22 +74,69 @@ struct DictationPane: View {
     }
 
     private var activity: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Last 30 days").font(.system(size: 14, weight: .semibold))
-            let busiest = max(stats.days.map(\.words).max() ?? 1, 1)
-            HStack(alignment: .bottom, spacing: 3) {
-                ForEach(stats.days) { day in
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Color.accentColor.opacity(0.75))
-                        .frame(height: max(3, CGFloat(day.words) / CGFloat(busiest) * 90))
-                        .help("\(day.date.formatted(.dateTime.month().day())): \(day.words) words in \(day.takes) takes")
-                }
+        let busiest = max(stats.days.map(\.words).max() ?? 1, 1)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Last 30 days").font(.system(size: 14, weight: .semibold))
+                Spacer()
+                // The scale, stated. Bars whose tallest value is unknown can only be read
+                // against each other, which turns a quiet month and a busy one into the
+                // same picture.
+                Text("busiest day \(busiest.formatted()) words")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
-            .frame(height: 90, alignment: .bottom)
+
+            VStack(spacing: 0) {
+                HStack(alignment: .bottom, spacing: 3) {
+                    ForEach(stats.days) { day in
+                        // A quiet day keeps a visible sliver rather than vanishing, so the
+                        // gaps read as days with nothing in them rather than as missing
+                        // data.
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(Color.accentColor.opacity(day.words == 0 ? 0.14 : 0.75))
+                            .frame(height: day.words == 0
+                                   ? 2
+                                   : max(3, CGFloat(day.words) / CGFloat(busiest) * 96))
+                            .help(tooltip(for: day))
+                    }
+                }
+                .frame(height: 96, alignment: .bottom)
+
+                // The baseline the bars stand on, so a short bar is short rather than
+                // floating.
+                Rectangle().fill(Theme.hairline).frame(height: 1).padding(.top, 5)
+
+                HStack(spacing: 0) {
+                    ForEach(Array(stats.days.enumerated()), id: \.element.id) { index, day in
+                        // A label under every day would be unreadable at this width, so
+                        // only the Mondays are marked, plus today at the end.
+                        Text(label(for: day, index: index))
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(.top, 4)
+            }
             .padding(14)
             .frame(maxWidth: .infinity)
             .background(RoundedRectangle(cornerRadius: Theme.groupRadius).fill(Theme.inset))
         }
+    }
+
+    private func label(for day: DictationStats.Day, index: Int) -> String {
+        if index == stats.days.count - 1 { return "today" }
+        let weekday = Calendar.current.component(.weekday, from: day.date)
+        // 2 is Monday. One mark a week keeps the axis readable at thirty columns.
+        guard weekday == 2 else { return " " }
+        return day.date.formatted(.dateTime.month(.abbreviated).day())
+    }
+
+    private func tooltip(for day: DictationStats.Day) -> String {
+        let date = day.date.formatted(.dateTime.weekday(.abbreviated).month().day())
+        guard day.words > 0 else { return "\(date): nothing dictated" }
+        return "\(date): \(day.words) words in \(day.takes) \(day.takes == 1 ? "take" : "takes")"
     }
 
     private func ranked(

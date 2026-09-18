@@ -60,19 +60,22 @@ struct Sidebar: View {
                 toggleExpanded: { dictationExpanded.toggle() }
             )
             if dictationExpanded {
-                // A rule down the left, the way a quotation is marked: these pages are
-                // said by Dictation rather than standing beside it.
-                HStack(spacing: 0) {
-                    Rectangle()
-                        .fill(Theme.hairline)
-                        .frame(width: 1)
-                        .padding(.leading, 19)
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Pane.dictationChildren) { child in
-                            SidebarRow(pane: child, selection: $selection, isChild: true)
-                        }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Pane.dictationChildren) { child in
+                        SidebarRow(pane: child, selection: $selection, isChild: true)
                     }
                 }
+                // A rule down the left, the way a quotation is marked: these pages are
+                // said by Dictation rather than standing beside it.
+                //
+                // An overlay rather than a sibling in an HStack. A bare Rectangle has no
+                // height of its own, so beside the rows it grew to every point the sidebar
+                // would give it and pushed the rest of the list to the floor. As an
+                // overlay it can only be as tall as what it marks.
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(Theme.hairline).frame(width: 1)
+                }
+                .padding(.leading, 19)
                 .transition(.opacity)
             }
 
