@@ -1,3 +1,4 @@
+import MurmurCore
 import SwiftUI
 import Vault
 
@@ -13,6 +14,8 @@ struct NoteScreen: View {
     @ObservedObject var model: PhoneNotesModel
     @Environment(\.dismiss) private var dismiss
     @State private var tab: NoteTab = .thoughts
+    @State private var newTag = ""
+    @FocusState private var taggingFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,26 +49,71 @@ struct NoteScreen: View {
         .task { model.checkSummariser() }
     }
 
+    /// Where the note is filed, what shape it is, and what it is tagged.
+    ///
+    /// Scrolls sideways rather than wrapping. A note with several tags would otherwise
+    /// push the tabs and the text down the screen every time one was added.
     private var filingRow: some View {
-        HStack(spacing: 10) {
-            Menu {
-                Button("No folder") { model.move(to: nil) }
-                if !model.folders.isEmpty { Divider() }
-                ForEach(model.folders, id: \.self) { name in
-                    Button(name) { model.move(to: name) }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Menu {
+                    Button("No folder") { model.move(to: nil) }
+                    if !model.folders.isEmpty { Divider() }
+                    ForEach(model.folders, id: \.self) { name in
+                        Button(name) { model.move(to: name) }
+                    }
+                } label: {
+                    chip(model.note.folder ?? "No folder", symbol: "folder")
                 }
-            } label: {
-                Label(model.note.folder ?? "No folder", systemImage: "folder")
+
+                Menu {
+                    ForEach(model.templates) { template in
+                        Button(template.name) { model.apply(template) }
+                    }
+                } label: {
+                    chip(model.note.style ?? "Style", symbol: "text.alignleft")
+                }
+
+                ForEach(model.note.tags, id: \.self) { tag in
+                    Button {
+                        model.removeTag(tag)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("#\(tag)")
+                            Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                        }
+                        .font(.footnote)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color(.secondarySystemBackground)))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                TextField("Add tag", text: $newTag)
+                    .textFieldStyle(.plain)
                     .font(.footnote)
+                    .focused($taggingFocused)
+                    .submitLabel(.done)
+                    .frame(minWidth: 70)
+                    .onSubmit {
+                        model.addTags(newTag)
+                        newTag = ""
+                        // Kept focused, because tags arrive in twos and threes.
+                        taggingFocused = true
+                    }
             }
-            if !model.note.tags.isEmpty {
-                Text(model.note.tags.map { "#\($0)" }.joined(separator: " "))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer()
+            .padding(.vertical, 2)
         }
+    }
+
+    private func chip(_ text: String, symbol: String) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.footnote)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color(.secondarySystemBackground)))
     }
 
     private func banner(_ text: String) -> some View {

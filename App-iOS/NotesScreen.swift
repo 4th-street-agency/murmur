@@ -1,3 +1,4 @@
+import MurmurCore
 import SwiftUI
 import Vault
 
@@ -13,11 +14,13 @@ struct NotesScreen: View {
     @State private var selection = Set<Note.ID>()
     @State private var editMode: EditMode = .inactive
     @State private var confirmingDelete = false
+    @State private var namingFolder = false
+    @State private var newFolderName = ""
 
     var body: some View {
         NavigationStack {
             List(selection: $selection) {
-                if !model.folders.isEmpty {
+                if !editMode.isEditing {
                     Section {
                         folderPicker
                             .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
@@ -120,6 +123,20 @@ struct NotesScreen: View {
                 Text("They move to a trash folder in your vault, so you can get them back "
                     + "from the Files app.")
             }
+            .alert("New folder", isPresented: $namingFolder) {
+                TextField("Client work", text: $newFolderName)
+                Button("Cancel", role: .cancel) {}
+                Button("Create") {
+                    let wanted = newFolderName
+                    Task {
+                        // Opened straight away: making a folder is something you do in
+                        // order to put a note in it.
+                        if let made = await model.createFolder(named: wanted) { folder = made }
+                    }
+                }
+            } message: {
+                Text("Folders are real directories in your vault, so they show up on your Mac too.")
+            }
             .refreshable { model.refresh() }
             .onAppear { model.refresh() }
         }
@@ -130,9 +147,16 @@ struct NotesScreen: View {
     /// Starting a note is the only thing this screen is for, and the top right corner of a
     /// phone this size is the hardest place on it to reach one-handed.
     private var newNoteButton: some View {
-        Button {
-            model.newNote(folder: folder)
-            showingNote = true
+        // A menu rather than a button, as on the Mac: the shape of a note is worth
+        // choosing before the meeting starts, not while someone is talking.
+        Menu {
+            Button("Blank") { start(.blank) }
+            Divider()
+            ForEach(model.templates.filter {
+                $0.name.caseInsensitiveCompare(NoteTemplate.blank.name) != .orderedSame
+            }) { template in
+                Button(template.name) { start(template) }
+            }
         } label: {
             Label("New note", systemImage: "square.and.pencil")
                 .font(.body.weight(.semibold))
@@ -148,7 +172,13 @@ struct NotesScreen: View {
                     RoundedRectangle(cornerRadius: 26, style: .continuous)
                         .fill(Color.primary))
         }
-        .buttonStyle(.plain)
+        .menuStyle(.borderlessButton)
+    }
+
+    /// A note started inside a folder is filed there and picks up that folder's tags.
+    private func start(_ template: NoteTemplate) {
+        model.newNote(template: template, folder: folder, tags: [])
+        showingNote = true
     }
 
     /// Takes the New note button's place while choosing, so the destructive action sits
@@ -191,6 +221,19 @@ struct NotesScreen: View {
                 ForEach(model.folders, id: \.self) { name in
                     FolderChip(name: name, selected: folder == name) { folder = name }
                 }
+                Button {
+                    newFolderName = ""
+                    namingFolder = true
+                } label: {
+                    Label("New", systemImage: "folder.badge.plus")
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().strokeBorder(
+                            Color(.separator), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
             }
         }
     }

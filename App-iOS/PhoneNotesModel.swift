@@ -79,14 +79,63 @@ final class PhoneNotesModel: ObservableObject {
         }
     }
 
-    func newNote(folder: String? = nil) {
+    func newNote(template: NoteTemplate? = nil, folder: String? = nil, tags: [String] = []) {
         guard !isRecording else {
             problem = "Stop the recording first, or its transcript will land in the wrong note."
             return
         }
-        note = Note(folder: folder)
+        note = Note(
+            thoughts: template?.body ?? "", tags: tags, style: template?.name, folder: folder)
         phase = .idle
         problem = nil
+    }
+
+    /// Shapes the open note with a template.
+    ///
+    /// Adds rather than replaces, for the same reason as on the Mac: a style picked
+    /// halfway through a meeting arrives when there is already typing in the note.
+    func apply(_ template: NoteTemplate) {
+        guard note.style != template.name else { return }
+        note.style = template.name
+        let body = template.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return }
+        if note.thoughts.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            note.thoughts = template.body
+        } else {
+            note.thoughts += "\n\n" + template.body
+        }
+    }
+
+    /// The shapes a note can start in.
+    ///
+    /// The shipped defaults, not the Mac's edited list: those live in Application Support
+    /// rather than in the vault, so nothing syncs them to a phone.
+    var templates: [NoteTemplate] { NoteTemplate.defaults }
+
+    @discardableResult
+    func createFolder(named raw: String) async -> String? {
+        let writer = self.writer
+        do {
+            let name = try await writer.createFolder(named: raw)
+            refresh()
+            return name
+        } catch {
+            problem = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Adds tags typed as a comma-separated list, without duplicating what is there.
+    func addTags(_ raw: String) {
+        for tag in NoteWriter.tags(from: raw) where !note.tags.contains(where: {
+            $0.caseInsensitiveCompare(tag) == .orderedSame
+        }) {
+            note.tags.append(tag)
+        }
+    }
+
+    func removeTag(_ tag: String) {
+        note.tags.removeAll { $0 == tag }
     }
 
     func open(_ note: Note) {
