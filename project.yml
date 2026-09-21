@@ -65,6 +65,13 @@ targets:
       properties:
         CFBundleDisplayName: Murmur
         CFBundleShortVersionString: "0.1.0"
+        # Normally written by GENERATE_INFOPLIST_FILE, which this target has off because
+        # it supplies its own plist. App Store validation refuses an iOS build without it.
+        LSRequiresIPhoneOS: true
+        # Murmur uses no encryption beyond what the OS provides. Saying so here means
+        # App Store Connect stops asking the export-compliance question on every upload,
+        # which otherwise holds each TestFlight build until it is answered by hand.
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

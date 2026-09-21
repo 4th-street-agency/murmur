@@ -26,6 +26,9 @@ xcodebuild -project Murmur.xcodeproj \
   archive
 
 echo
+"$(dirname "$0")/preflight-phone.sh" "$ARCHIVE/Products/Applications/MurmurPhone.app"
+
+echo
 echo "Archived to $ARCHIVE"
 echo "Opening the Organizer. Distribute App > TestFlight Internal Only > Upload."
 open -a Xcode "$ARCHIVE"

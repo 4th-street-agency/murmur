@@ -46,12 +46,23 @@ register it first under Certificates, Identifiers & Profiles → Identifiers.
 
     ./scripts/archive-phone.sh
 
-That produces an archive and opens it in Xcode's Organizer. Then: **Distribute App** →
+That archives, runs the App Store preflight, and opens the archive in Xcode's Organizer. Then: **Distribute App** →
 **TestFlight Internal Only** → Next through the defaults → Upload.
 
 Internal testing does not need Beta App Review, so the build is usable within about
 fifteen minutes of processing. Add yourself as an internal tester in App Store Connect →
 your app → TestFlight → Internal Testing, and install the TestFlight app on the iPhone.
+
+## What has been checked for you
+
+The archive itself has been run here, without signing, so nothing outside signing can
+fail when you run it. `scripts/preflight-phone.sh` checks the bundle against what App
+Store Connect refuses uploads over, and it currently passes: bundle id, version, build
+number, the nested icon key, `LSRequiresIPhoneOS`, export compliance, minimum OS, the
+microphone string, and an app icon that is 1024x1024 with no alpha channel.
+
+Export compliance is answered in the bundle, so App Store Connect will not stop and ask
+about encryption on each upload.
 
 ## Known first-run behaviour
 
