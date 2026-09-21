@@ -364,6 +364,7 @@ private struct NoteList: View {
                     folders: model.folders,
                     settings: settings,
                     counts: counts,
+                    total: model.notes.count,
                     open: { openFolder = $0 },
                     create: { makingFolder = true },
                     accept: fileNotes
@@ -470,7 +471,7 @@ private struct NoteList: View {
     /// A reference is resolved against the notes currently loaded rather than trusted.
     /// Anything that does not name a note this list knows about is refused, so the drop
     /// fails visibly instead of writing somewhere unexpected.
-    private func fileNotes(_ references: [NoteReference], into folder: String) -> Bool {
+    private func fileNotes(_ references: [NoteReference], into folder: String?) -> Bool {
         let paths = Set(references.map(\.path))
         let matches = model.notes.filter { note in
             guard let url = note.fileURL else { return false }
@@ -548,10 +549,13 @@ private struct FolderRow: View {
     let folders: [String]
     @ObservedObject var settings: AppSettings
     let counts: [String: Int]
+    /// Every note in the vault, filed or not, which is what "All notes" means.
+    let total: Int
     let open: (String) -> Void
     let create: () -> Void
-    /// Files the dragged notes into the named folder. False when none were recognised.
-    let accept: ([NoteReference], String) -> Bool
+    /// Files the dragged notes into a folder, or out of all of them when given nil.
+    /// False when none of the references named a note this list knows about.
+    let accept: ([NoteReference], String?) -> Bool
 
     /// How many folders the row shows before it stops. One row, no wrapping and no
     /// scrolling: this is a shelf you glance at, and a shelf that grows a second row has
@@ -564,6 +568,9 @@ private struct FolderRow: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
             HStack(spacing: 10) {
+                // First, and outside the six-folder count, because it is where notes
+                // come back to rather than another place to put them.
+                AllNotesTile(count: total) { accept($0, nil) }
                 ForEach(shown, id: \.self) { name in
                     FolderTile(
                         name: name,
@@ -629,6 +636,52 @@ private struct FolderTile: View {
             self.targeted = targeted
         }
         .animation(.easeOut(duration: 0.12), value: targeted)
+    }
+}
+
+/// The first tile in the row: where a note goes to leave its folder.
+///
+/// Not a button. On this screen you are already looking at all notes, so a click has
+/// nothing to do; it is drawn as the current location rather than as somewhere to go.
+/// Its whole job is to be a target, because without one a note could be dragged into a
+/// folder and never dragged back out.
+private struct AllNotesTile: View {
+    let count: Int
+    let accept: ([NoteReference]) -> Bool
+
+    @State private var targeted = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Image(systemName: targeted ? "tray.and.arrow.down.fill" : "tray.full")
+                .font(.system(size: 16))
+                .foregroundStyle(targeted ? Color.accentColor : .primary)
+            Spacer(minLength: 0)
+            Text("All notes")
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+            Text(count == 1 ? "1 note" : "\(count) notes")
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(12)
+        .frame(width: 132, height: 104, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.groupRadius)
+                .fill(targeted ? Color.accentColor.opacity(0.12) : Theme.card)
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.groupRadius)
+                        .strokeBorder(
+                            targeted ? Color.accentColor : Theme.hairline,
+                            lineWidth: targeted ? 2 : 1))
+        )
+        .dropDestination(for: NoteReference.self) { references, _ in
+            accept(references)
+        } isTargeted: { targeted in
+            self.targeted = targeted
+        }
+        .animation(.easeOut(duration: 0.12), value: targeted)
+        .help("Drag a note here to take it out of its folder")
     }
 }
 
