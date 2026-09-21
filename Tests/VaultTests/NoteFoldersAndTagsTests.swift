@@ -175,3 +175,79 @@ private extension Note {
     note.style = "Brainstorm"
     #expect(NoteWriter.parse(NoteWriter.markdown(for: note))?.style == "Brainstorm")
 }
+
+// MARK: - Deleting
+
+@Test func aDeletedNoteLeavesTheListButNotTheDisk() async throws {
+    try await withVault { writer, root in
+        var note = Note(title: "Kickoff")
+        note.fileURL = try await writer.save(note)
+        try await writer.save(Note(title: "Keep me", startedAt: Date().addingTimeInterval(-60)))
+
+        try await writer.delete(note)
+
+        let listed = await writer.list()
+        #expect(listed.map(\.title) == ["Keep me"])
+        // Recoverable: the point of a trash folder is that it is not a deletion.
+        let trashed = try FileManager.default.contentsOfDirectory(
+            atPath: root.appendingPathComponent("notes/.trash").path)
+        #expect(trashed.count == 1)
+    }
+}
+
+@Test func theTrashIsNotAFolderTheAppShows() async throws {
+    try await withVault { writer, _ in
+        var note = Note(title: "Kickoff")
+        note.fileURL = try await writer.save(note)
+        try await writer.delete(note)
+        // A dot-prefixed directory must not turn up beside the user's own folders.
+        #expect(await writer.folderNames() == [])
+    }
+}
+
+@Test func deletingTwoNotesOfTheSameNameKeepsBoth() async throws {
+    // Filenames are stamped to the minute, so two notes made in one minute collide. The
+    // second deletion must not overwrite the first in the trash.
+    try await withVault { writer, root in
+        let stamp = Date()
+        var first = Note(title: "Kickoff", startedAt: stamp)
+        first.fileURL = try await writer.save(first)
+        try await writer.delete(first)
+
+        var second = Note(title: "Kickoff", startedAt: stamp)
+        second.thoughts = "different note, same name"
+        second.fileURL = try await writer.save(second)
+        try await writer.delete(second)
+
+        let trashed = try FileManager.default.contentsOfDirectory(
+            atPath: root.appendingPathComponent("notes/.trash").path)
+        #expect(trashed.count == 2)
+    }
+}
+
+@Test func deletingANoteThatWasNeverSavedIsHarmless() async throws {
+    try await withVault { writer, _ in
+        let where_ = try await writer.delete(Note(title: "Never saved"))
+        #expect(where_ == nil)
+    }
+}
+
+@Test func aNoteInAFolderCanBeDeletedToo() async throws {
+    try await withVault { writer, _ in
+        var note = Note(title: "Kickoff")
+        note.folder = "Client work"
+        note.fileURL = try await writer.save(note)
+        try await writer.delete(note)
+        #expect(await writer.list().isEmpty)
+    }
+}
+
+@Test func twoNotesInTheSameMinuteHaveDifferentIdentities() {
+    // Selecting rows needs an id that actually distinguishes them.
+    let stamp = Date()
+    var a = Note(title: "One", startedAt: stamp)
+    var b = Note(title: "Two", startedAt: stamp)
+    a.fileURL = URL(fileURLWithPath: "/vault/notes/a.md")
+    b.fileURL = URL(fileURLWithPath: "/vault/notes/b.md")
+    #expect(a.id != b.id)
+}

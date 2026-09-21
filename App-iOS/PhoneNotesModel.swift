@@ -96,6 +96,32 @@ final class PhoneNotesModel: ObservableObject {
         problem = nil
     }
 
+    /// Moves notes to the vault's trash folder. Not a destruction; see `NoteWriter.delete`.
+    func delete(_ notes: [Note]) {
+        let writer = self.writer
+        let openID = note.id
+        Task {
+            for note in notes {
+                do {
+                    try await writer.delete(note)
+                    // If the note being edited was one of them, the editor is holding a
+                    // note whose file is gone. Left alone, its next autosave would write
+                    // it straight back.
+                    if note.id == openID { autosaveOff() }
+                } catch {
+                    problem = "Could not delete. \(error.localizedDescription)"
+                }
+            }
+            refresh()
+        }
+    }
+
+    /// Stops the pending autosave and forgets where the note lived.
+    private func autosaveOff() {
+        autosave?.cancel()
+        note = Note()
+    }
+
     func move(to folder: String?) {
         note.folder = folder
         save()

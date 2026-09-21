@@ -10,10 +10,13 @@ struct NotesScreen: View {
     @State private var folder: String?
     @State private var showingNote = false
     @State private var showingSettings = false
+    @State private var selection = Set<Note.ID>()
+    @State private var editMode: EditMode = .inactive
+    @State private var confirmingDelete = false
 
     var body: some View {
         NavigationStack {
-            List {
+            List(selection: $selection) {
                 if !model.folders.isEmpty {
                     Section {
                         folderPicker
@@ -26,14 +29,24 @@ struct NotesScreen: View {
                             .foregroundStyle(.secondary)
                             .font(.callout)
                     } else {
-                        ForEach(visible, id: \.startedAt) { note in
-                            Button {
-                                model.open(note)
-                                showingNote = true
-                            } label: {
-                                NoteRow(note: note, showsFolder: folder == nil)
-                            }
-                            .buttonStyle(.plain)
+                        ForEach(visible) { note in
+                            NoteRow(note: note, showsFolder: folder == nil)
+                                // Not a Button, and the gesture is attached only when it
+                                // has something to do. A Button swallows the tap List
+                                // uses to tick a row, and so does an `onTapGesture` that
+                                // is present but returns early: the row still consumes
+                                // the tap, so nothing gets selected.
+                                .modifier(TapToOpen(enabled: !editMode.isEditing) {
+                                    model.open(note)
+                                    showingNote = true
+                                })
+                                .swipeActions(edge: .trailing) {
+                                    Button(role: .destructive) {
+                                        model.delete([note])
+                                    } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
+                                }
                         }
                     }
                 }
@@ -47,13 +60,21 @@ struct NotesScreen: View {
                     } label: {
                         Image(systemName: "gearshape")
                     }
+                    .disabled(editMode.isEditing)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if !model.notes.isEmpty { EditButton() }
                 }
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
                     if model.isPreparingModel { modelBanner }
-                    SearchField(query: $query)
-                    newNoteButton
+                    if editMode.isEditing {
+                        deleteButton
+                    } else {
+                        SearchField(query: $query)
+                        newNoteButton
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 10)
@@ -76,6 +97,28 @@ struct NotesScreen: View {
             }
             .sheet(isPresented: $showingSettings) {
                 SettingsScreen(vault: vault)
+            }
+            .environment(\.editMode, $editMode)
+            // Leaving edit mode with rows still ticked would delete them on the next
+            // visit, having forgotten they were chosen.
+            .onChange(of: editMode.isEditing) { _, editing in
+                if !editing { selection.removeAll() }
+            }
+            .confirmationDialog(
+                selection.count == 1
+                    ? "Delete this note?"
+                    : "Delete \(selection.count) notes?",
+                isPresented: $confirmingDelete,
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) {
+                    model.delete(model.notes.filter { selection.contains($0.id) })
+                    selection.removeAll()
+                    editMode = .inactive
+                }
+            } message: {
+                Text("They move to a trash folder in your vault, so you can get them back "
+                    + "from the Files app.")
             }
             .refreshable { model.refresh() }
             .onAppear { model.refresh() }
@@ -106,6 +149,27 @@ struct NotesScreen: View {
                         .fill(Color.primary))
         }
         .buttonStyle(.plain)
+    }
+
+    /// Takes the New note button's place while choosing, so the destructive action sits
+    /// where the hand already is rather than in the far corner.
+    private var deleteButton: some View {
+        Button(role: .destructive) {
+            confirmingDelete = true
+        } label: {
+            Label(
+                selection.isEmpty ? "Select notes" : "Delete \(selection.count)",
+                systemImage: "trash")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(selection.isEmpty ? Color.secondary : Color(.systemBackground))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+                .background(
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(selection.isEmpty ? Color(.secondarySystemBackground) : Color.red))
+        }
+        .buttonStyle(.plain)
+        .disabled(selection.isEmpty)
     }
 
     /// Said out loud, because the first launch fetches a 451MB model and a quiet wait
@@ -140,6 +204,20 @@ struct NotesScreen: View {
     private var visible: [Note] {
         let base = folder.map { name in model.notes.filter { $0.folder == name } } ?? model.notes
         return NoteSearch.filter(base, query: query)
+    }
+}
+
+/// Opens a note on tap, and stays out of the way while rows are being selected.
+private struct TapToOpen: ViewModifier {
+    let enabled: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.contentShape(Rectangle()).onTapGesture(perform: action)
+        } else {
+            content
+        }
     }
 }
 

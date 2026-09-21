@@ -2,7 +2,7 @@ import Foundation
 import MurmurCore
 
 /// A meeting note: what you typed, and what was said.
-public struct Note: Sendable, Equatable {
+public struct Note: Sendable, Equatable, Identifiable {
     public var title: String
     public var startedAt: Date
     /// Markdown, typed by the user.
@@ -48,6 +48,15 @@ public struct Note: Sendable, Equatable {
         self.style = style
         self.folder = folder
         self.fileURL = fileURL
+    }
+
+    /// Stable enough to select a row by.
+    ///
+    /// The file's path when the note has one, because that is what actually distinguishes
+    /// two notes. The timestamp alone does not: the filename is stamped to the minute, so
+    /// two notes started in the same minute already share one.
+    public var id: String {
+        fileURL?.standardizedFileURL.path ?? "unsaved-\(startedAt.timeIntervalSince1970)"
     }
 
     /// Whether there is anything here worth writing to disk.
@@ -129,6 +138,36 @@ public actor NoteWriter {
             try? FileManager.default.removeItem(at: previous)
         }
         return file
+    }
+
+    /// Moves a note out of the vault, into a hidden folder beside it.
+    ///
+    /// Not a deletion. The vault is a folder of the user's own files, and iOS has no Trash
+    /// to put them in, so a note goes to `notes/.trash` and stays there: recoverable in
+    /// Files, invisible to this app because `folderNames` skips dot-prefixed directories
+    /// and `list` only reads files directly inside `notes` and its folders.
+    ///
+    /// Returns where it went, or nil when there was no file to move.
+    @discardableResult
+    public func delete(_ note: Note) throws -> URL? {
+        let file = note.fileURL ?? url(for: note)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+
+        let trash = notesRoot.appendingPathComponent(".trash", isDirectory: true)
+        var destination = trash.appendingPathComponent(file.lastPathComponent)
+        // Deleting two notes that share a filename must not lose the first one, and a
+        // filename stamped to the minute makes that collision ordinary rather than rare.
+        if FileManager.default.fileExists(atPath: destination.path) {
+            destination = trash.appendingPathComponent(
+                "\(UUID().uuidString.prefix(8))-\(file.lastPathComponent)")
+        }
+        do {
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: file, to: destination)
+        } catch {
+            throw MurmurError.vaultUnavailable(reason: error.localizedDescription)
+        }
+        return destination
     }
 
     /// The vault's folders, by the only definition that survives being edited elsewhere:
