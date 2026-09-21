@@ -92,6 +92,13 @@ final class NotetakerModel: ObservableObject {
     }
 
     func newNote(template: NoteTemplate? = nil, folder: String? = nil, tags: [String] = []) {
+        // Swapping the note out while the recorder is running would hand the transcript
+        // to whichever note happened to be open when it finished, which is not the note
+        // that was being recorded. Cheap to hit by accident now that Cmd-N exists.
+        guard !isRecording else {
+            problem = "Stop the recording first, or its transcript will land in the wrong note."
+            return
+        }
         note = Note(
             thoughts: template?.body ?? "", tags: tags, style: template?.name, folder: folder)
         startedFromMeeting = false

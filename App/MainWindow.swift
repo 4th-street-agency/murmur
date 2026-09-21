@@ -49,6 +49,11 @@ struct MainWindow: View {
         ) { note in
             handleTakeNotes(note)
         }
+        // Cmd-N works from any pane, so it switches to the notetaker before starting.
+        .onReceive(NotificationCenter.default.publisher(for: .newBlankNoteRequested)) { _ in
+            selection = .notetaker
+            notetaker.newNote(template: .blank)
+        }
     }
 
     @ViewBuilder private var detail: some View {

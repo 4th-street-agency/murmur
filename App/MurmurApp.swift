@@ -25,7 +25,19 @@ struct MurmurApp: App {
         }
         .defaultSize(width: 1040, height: 660)
         .commands {
-            CommandGroup(replacing: .newItem) {}
+            // Posted rather than called: a command lives on the scene, and the notetaker's
+            // model belongs to the window's view tree, which a scene cannot reach into.
+            // The same route a meeting reminder already takes to get to a note.
+            CommandGroup(replacing: .newItem) {
+                Button("New Note") {
+                    // The window survives being closed, hidden rather than torn down, so
+                    // the notetaker is still listening. It does have to be put back on
+                    // screen, or the note would be started where nobody could see it.
+                    delegate.showMainWindow()
+                    NotificationCenter.default.post(name: .newBlankNoteRequested, object: nil)
+                }
+                .keyboardShortcut("n", modifiers: .command)
+            }
         }
         MenuBarExtra("Murmur", systemImage: "waveform") {
             MenuContent(delegate: delegate)
@@ -33,6 +45,12 @@ struct MurmurApp: App {
     }
 
     static let mainWindowID = "murmur-main"
+}
+
+extension Notification.Name {
+    /// Cmd-N, from anywhere in the app. Blank on purpose: the New note menu is where a
+    /// shape is chosen, and a shortcut that opened a menu would not be a shortcut.
+    static let newBlankNoteRequested = Notification.Name("murmur.newBlankNoteRequested")
 }
 
 /// The menu's contents, as a View holding the delegate with `@ObservedObject`.
