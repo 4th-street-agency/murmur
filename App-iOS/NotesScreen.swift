@@ -40,7 +40,6 @@ struct NotesScreen: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Notes")
-            .searchable(text: $query, prompt: "Search notes, or #tag")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -49,17 +48,17 @@ struct NotesScreen: View {
                         Image(systemName: "gearshape")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        model.newNote(folder: folder)
-                        showingNote = true
-                    } label: {
-                        Label("New note", systemImage: "square.and.pencil")
-                    }
-                }
             }
             .safeAreaInset(edge: .bottom) {
-                if model.isPreparingModel { modelBanner }
+                VStack(spacing: 10) {
+                    if model.isPreparingModel { modelBanner }
+                    SearchField(query: $query)
+                    newNoteButton
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+                .background(.bar)
             }
             // Driven by a flag rather than by the note itself: which note is open is
             // already the model's business, and routing on the value would mean making
@@ -75,6 +74,24 @@ struct NotesScreen: View {
         }
     }
 
+    /// Pinned to the bottom and full width, rather than a pencil in the top corner.
+    ///
+    /// Starting a note is the only thing this screen is for, and the top right corner of a
+    /// phone this size is the hardest place on it to reach one-handed.
+    private var newNoteButton: some View {
+        Button {
+            model.newNote(folder: folder)
+            showingNote = true
+        } label: {
+            Label("New note", systemImage: "square.and.pencil")
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 15)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+    }
+
     /// Said out loud, because the first launch fetches a 451MB model and a quiet wait
     /// looks exactly like a broken app.
     private var modelBanner: some View {
@@ -85,9 +102,6 @@ struct NotesScreen: View {
                 .foregroundStyle(.secondary)
             Spacer()
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
     }
 
     private var folderPicker: some View {
@@ -104,12 +118,42 @@ struct NotesScreen: View {
     private var emptyMessage: String {
         if !query.trimmingCharacters(in: .whitespaces).isEmpty { return "Nothing matches that." }
         if folder != nil { return "This folder is empty." }
-        return "No notes yet. Tap the pencil to start one."
+        return "No notes yet. Tap New note to start one."
     }
 
     private var visible: [Note] {
         let base = folder.map { name in model.notes.filter { $0.folder == name } } ?? model.notes
         return NoteSearch.filter(base, query: query)
+    }
+}
+
+private struct SearchField: View {
+    @Binding var query: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
+            TextField("Search notes, or #tag", text: $query)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .submitLabel(.search)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    focused = false
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .background(Capsule().fill(Color(.secondarySystemBackground)))
     }
 }
 

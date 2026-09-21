@@ -59,7 +59,7 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "26.0"
-    sources: [App-iOS, Shared]
+    sources: [App-iOS, Shared, Shared-iOS]
     info:
       path: App-iOS/Info.plist
       properties:
@@ -72,6 +72,8 @@ targets:
         # App Store Connect stops asking the export-compliance question on every upload,
         # which otherwise holds each TestFlight build until it is answered by hand.
         ITSAppUsesNonExemptEncryption: false
+        # Without this the Live Activity silently never starts.
+        NSSupportsLiveActivities: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -85,6 +87,8 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
     dependencies:
+      - target: MurmurPhoneWidgets
+        embed: true
       - package: MurmurKit
         product: SpeechCore
       - package: MurmurKit
@@ -100,7 +104,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.isaacwinters.murmur.phone
         SWIFT_VERSION: "6.0"
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        CURRENT_PROJECT_VERSION: "2"
         # Phone only. An iPad build would be a different layout, not a free one.
         TARGETED_DEVICE_FAMILY: "1"
         # Left to Xcode and whichever team is signed in. There is no team on this
@@ -110,4 +114,30 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Filled in by whoever is signing. App Store Connect will not take a build
         # without a team, and there is no team on this machine.
+        DEVELOPMENT_TEAM: $(MURMUR_TEAM_ID)
+
+  # The Live Activity. A widget extension, because that is the only place iOS will run
+  # one: the lock screen and the Dynamic Island are drawn by the system, out of process.
+  MurmurPhoneWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources: [App-iOS-Widgets, Shared-iOS]
+    info:
+      path: App-iOS-Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Murmur
+        CFBundleShortVersionString: "0.1.0"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.isaacwinters.murmur.phone.widgets
+        SWIFT_VERSION: "6.0"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "2"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
         DEVELOPMENT_TEAM: $(MURMUR_TEAM_ID)

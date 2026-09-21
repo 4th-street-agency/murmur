@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import AudioCapture
 import Foundation
@@ -54,6 +55,14 @@ final class PhoneNotesModel: ObservableObject {
     var root: URL = VaultLocation.container { didSet { refresh() } }
 
     private var recorder: MicRecorder?
+    /// The lock screen and Dynamic Island's view of this recording, while one is running.
+    ///
+    /// The id rather than the `Activity` itself. `update` and `end` are `@concurrent`, and
+    /// an `Activity` held in main-actor state cannot be handed to them: strict concurrency
+    /// rejects sending a main-actor-isolated value into a concurrent method. An id is a
+    /// plain string, so it travels freely, and the activity is looked up again on the
+    /// other side from `Activity.activities`.
+    private var activityID: String?
     private let transcriber = ParakeetTranscriber(version: .englishOnly)
     private let summarizer = FoundationModelsSummarizer()
     private var autosave: Task<Void, Never>?
@@ -133,6 +142,7 @@ final class PhoneNotesModel: ObservableObject {
                 Task { @MainActor in self?.level = level }
             }
             phase = .recording
+            startActivity()
         } catch {
             self.recorder = nil
             phase = .idle
@@ -143,12 +153,14 @@ final class PhoneNotesModel: ObservableObject {
     private func stop() async {
         level = 0
         phase = .transcribing
-        guard let recorder else { phase = .idle; return }
+        await updateActivity(.transcribing)
+        guard let recorder else { phase = .idle; await endActivity(); return }
         let samples = await recorder.stop()
         self.recorder = nil
 
         guard !samples.isEmpty else {
             phase = .idle
+            await endActivity()
             problem = "Nothing was recorded."
             return
         }
@@ -165,6 +177,7 @@ final class PhoneNotesModel: ObservableObject {
             problem = "Could not transcribe. \(error.localizedDescription)"
         }
         phase = .idle
+        await endActivity()
         save()
     }
 
@@ -178,6 +191,55 @@ final class PhoneNotesModel: ObservableObject {
                 AVAudioApplication.requestRecordPermission { continuation.resume(returning: $0) }
             }
         }
+    }
+
+    // MARK: - Live Activity
+
+    /// Puts the recording on the lock screen and in the Dynamic Island.
+    ///
+    /// Failure here is deliberately silent. The activity is a courtesy; a recording that
+    /// works but is not shown on the lock screen is a far better outcome than refusing to
+    /// record because the user turned Live Activities off.
+    private func startActivity() {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled, activityID == nil else { return }
+        let state = RecordingAttributes.ContentState(startedAt: Date(), phase: .recording)
+        activityID = try? Activity.request(
+            attributes: RecordingAttributes(noteTitle: note.displayTitle),
+            content: .init(state: state, staleDate: nil)
+        ).id
+    }
+
+    private func updateActivity(_ phase: RecordingAttributes.ContentState.Phase) async {
+        guard let activityID else { return }
+        await Self.update(activityID, to: phase)
+    }
+
+    private func endActivity() async {
+        guard let activityID else { return }
+        self.activityID = nil
+        await Self.end(activityID)
+    }
+
+    /// Nonisolated on purpose: the activity is found here rather than carried in, so it
+    /// belongs to this function's own isolation region and can be passed on.
+    private nonisolated static func activity(_ id: String) -> Activity<RecordingAttributes>? {
+        Activity<RecordingAttributes>.activities.first { $0.id == id }
+    }
+
+    private nonisolated static func update(
+        _ id: String, to phase: RecordingAttributes.ContentState.Phase
+    ) async {
+        guard let activity = activity(id) else { return }
+        let state = RecordingAttributes.ContentState(
+            startedAt: activity.content.state.startedAt, phase: phase)
+        await activity.update(.init(state: state, staleDate: nil))
+    }
+
+    private nonisolated static func end(_ id: String) async {
+        guard let activity = activity(id) else { return }
+        // Dismissed immediately rather than left to linger: the recording is over, and an
+        // activity still sitting on the lock screen would say it was not.
+        await activity.end(nil, dismissalPolicy: .immediate)
     }
 
     // MARK: - Summary
