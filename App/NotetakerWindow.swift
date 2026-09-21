@@ -92,7 +92,8 @@ final class NotetakerModel: ObservableObject {
     }
 
     func newNote(template: NoteTemplate? = nil, folder: String? = nil, tags: [String] = []) {
-        note = Note(thoughts: template?.body ?? "", tags: tags, folder: folder)
+        note = Note(
+            thoughts: template?.body ?? "", tags: tags, style: template?.name, folder: folder)
         startedFromMeeting = false
         isEditing = true
         phase = .idle
@@ -110,6 +111,7 @@ final class NotetakerModel: ObservableObject {
             opening = "Attendees: " + meeting.attendees.joined(separator: ", ") + "\n\n"
         }
         seeded.thoughts = opening + (template?.body ?? "")
+        seeded.style = template?.name
         note = seeded
         startedFromMeeting = true
         isEditing = true
@@ -178,6 +180,24 @@ final class NotetakerModel: ObservableObject {
             } catch {
                 problem = "Could not move the note. \(error.localizedDescription)"
             }
+        }
+    }
+
+    /// Shapes the open note with a template.
+    ///
+    /// Adds rather than replaces. A style picked halfway through a meeting arrives when
+    /// there is already typing in the note, and a template that overwrote it would
+    /// destroy the very thing the note is for. Re-picking the current style does nothing,
+    /// so a second visit to the menu cannot paste the headings in twice.
+    func apply(_ template: NoteTemplate) {
+        guard note.style != template.name else { return }
+        note.style = template.name
+        let body = template.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return }
+        if note.thoughts.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            note.thoughts = template.body
+        } else {
+            note.thoughts += "\n\n" + template.body
         }
     }
 
@@ -358,18 +378,19 @@ private struct NoteList: View {
             SearchField(query: $query, placeholder: placeholder)
 
             // Folders belong to the vault, not to a search result, so the row stays put
-            // while a query narrows the notes underneath it.
-            if openFolder == nil {
-                FolderRow(
-                    folders: model.folders,
-                    settings: settings,
-                    counts: counts,
-                    total: model.notes.count,
-                    open: { openFolder = $0 },
-                    create: { makingFolder = true },
-                    accept: fileNotes
-                )
-            }
+            // while a query narrows the notes underneath it, and stays put inside a
+            // folder too: that is where you are most likely to want a note moved
+            // somewhere else, and hiding the targets there made the drag one-way.
+            FolderRow(
+                folders: model.folders,
+                settings: settings,
+                counts: counts,
+                total: model.notes.count,
+                current: openFolder,
+                open: { openFolder = $0 },
+                create: { makingFolder = true },
+                accept: fileNotes
+            )
 
             notesSection
         }
@@ -551,7 +572,9 @@ private struct FolderRow: View {
     let counts: [String: Int]
     /// Every note in the vault, filed or not, which is what "All notes" means.
     let total: Int
-    let open: (String) -> Void
+    /// The folder being looked inside, or nil for the whole vault.
+    let current: String?
+    let open: (String?) -> Void
     let create: () -> Void
     /// Files the dragged notes into a folder, or out of all of them when given nil.
     /// False when none of the references named a note this list knows about.
@@ -570,12 +593,18 @@ private struct FolderRow: View {
             HStack(spacing: 10) {
                 // First, and outside the six-folder count, because it is where notes
                 // come back to rather than another place to put them.
-                AllNotesTile(count: total) { accept($0, nil) }
+                AllNotesTile(
+                    count: total,
+                    isCurrent: current == nil,
+                    open: { open(nil) },
+                    accept: { accept($0, nil) }
+                )
                 ForEach(shown, id: \.self) { name in
                     FolderTile(
                         name: name,
                         symbol: settings.document.folder(named: name).symbol,
                         count: counts[name] ?? 0,
+                        isCurrent: current == name,
                         open: { open(name) },
                         accept: { accept($0, name) }
                     )
@@ -594,13 +623,14 @@ private struct FolderTile: View {
     let name: String
     let symbol: String
     let count: Int
+    let isCurrent: Bool
     let open: () -> Void
     let accept: ([NoteReference]) -> Bool
 
     @State private var targeted = false
 
     var body: some View {
-        Button(action: open) {
+        TileShell(targeted: targeted, isCurrent: isCurrent) {
             VStack(alignment: .leading, spacing: 8) {
                 Image(systemName: targeted ? "folder.fill.badge.plus" : symbol)
                     .font(.system(size: 16))
@@ -614,20 +644,8 @@ private struct FolderTile: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
             }
-            .padding(12)
-            .frame(width: 132, height: 104, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.groupRadius)
-                    .fill(targeted ? Color.accentColor.opacity(0.12) : Theme.inset)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Theme.groupRadius)
-                            .strokeBorder(
-                                targeted ? Color.accentColor : Theme.hairline,
-                                lineWidth: targeted ? 2 : 1))
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .modifier(TileTap(isCurrent: isCurrent, open: open))
         // The whole tile is the target, not just its text, because a folder being aimed
         // at during a drag is a 132pt square and should behave like one.
         .dropDestination(for: NoteReference.self) { references, _ in
@@ -641,47 +659,86 @@ private struct FolderTile: View {
 
 /// The first tile in the row: where a note goes to leave its folder.
 ///
-/// Not a button. On this screen you are already looking at all notes, so a click has
-/// nothing to do; it is drawn as the current location rather than as somewhere to go.
-/// Its whole job is to be a target, because without one a note could be dragged into a
-/// folder and never dragged back out.
+/// Also the way back out of a folder, since the row is now shown inside one. While you
+/// are already looking at all notes it is drawn as the current location and a click has
+/// nothing to do, so it stops being a button.
 private struct AllNotesTile: View {
     let count: Int
+    let isCurrent: Bool
+    let open: () -> Void
     let accept: ([NoteReference]) -> Bool
 
     @State private var targeted = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: targeted ? "tray.and.arrow.down.fill" : "tray.full")
-                .font(.system(size: 16))
-                .foregroundStyle(targeted ? Color.accentColor : .primary)
-            Spacer(minLength: 0)
-            Text("All notes")
-                .font(.system(size: 13, weight: .medium))
-                .lineLimit(1)
-            Text(count == 1 ? "1 note" : "\(count) notes")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+        TileShell(targeted: targeted, isCurrent: isCurrent) {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: targeted ? "tray.and.arrow.down.fill" : "tray.full")
+                    .font(.system(size: 16))
+                    .foregroundStyle(targeted ? Color.accentColor : .primary)
+                Spacer(minLength: 0)
+                Text("All notes")
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                Text(count == 1 ? "1 note" : "\(count) notes")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
         }
-        .padding(12)
-        .frame(width: 132, height: 104, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.groupRadius)
-                .fill(targeted ? Color.accentColor.opacity(0.12) : Theme.card)
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.groupRadius)
-                        .strokeBorder(
-                            targeted ? Color.accentColor : Theme.hairline,
-                            lineWidth: targeted ? 2 : 1))
-        )
+        .modifier(TileTap(isCurrent: isCurrent, open: open))
         .dropDestination(for: NoteReference.self) { references, _ in
             accept(references)
         } isTargeted: { targeted in
             self.targeted = targeted
         }
         .animation(.easeOut(duration: 0.12), value: targeted)
-        .help("Drag a note here to take it out of its folder")
+        .help(isCurrent
+            ? "Drag a note here to take it out of its folder"
+            : "Back to all notes, or drag a note here to unfile it")
+    }
+}
+
+/// The one shape every tile in the row is drawn in, so a folder, the All notes tile and
+/// the new-folder tile line up and react to a drag the same way.
+private struct TileShell<Content: View>: View {
+    let targeted: Bool
+    let isCurrent: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .padding(12)
+            .frame(width: 132, height: 104, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.groupRadius)
+                    .fill(targeted ? Color.accentColor.opacity(0.12) : Theme.inset)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.groupRadius)
+                            .strokeBorder(border, lineWidth: targeted || isCurrent ? 2 : 1))
+            )
+            .contentShape(Rectangle())
+    }
+
+    private var border: Color {
+        if targeted { return .accentColor }
+        // The folder you are inside is marked, so a row that no longer disappears still
+        // says where you are.
+        if isCurrent { return .primary.opacity(0.35) }
+        return Theme.hairline
+    }
+}
+
+/// A tile is a button, except when it is the place you already are.
+private struct TileTap: ViewModifier {
+    let isCurrent: Bool
+    let open: () -> Void
+
+    func body(content: Content) -> some View {
+        if isCurrent {
+            content
+        } else {
+            Button(action: open) { content }.buttonStyle(.plain)
+        }
     }
 }
 
@@ -940,6 +997,18 @@ private struct NoteDetail: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+
+            Menu {
+                ForEach(settings.document.noteTemplates) { template in
+                    Button(template.name) { model.apply(template) }
+                }
+            } label: {
+                Label(model.note.style ?? "Style", systemImage: "text.alignleft")
+                    .font(.system(size: 12))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Shape this note with a template")
 
             ForEach(model.note.tags, id: \.self) { tag in
                 TagChip(tag: tag) { model.note.tags.removeAll { $0 == tag } }

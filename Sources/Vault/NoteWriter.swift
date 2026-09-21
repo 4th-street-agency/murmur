@@ -14,6 +14,9 @@ public struct Note: Sendable, Equatable {
     /// Free-form labels, stored in the note's own front matter so they travel with the
     /// file rather than living in a database this app would have to be running to read.
     public var tags: [String]
+    /// The template this note was shaped by, kept so the note can say what it is and so
+    /// re-picking the same style is a no-op rather than a second copy of its headings.
+    public var style: String?
     /// The subfolder this note sits in, or nil when it sits loose in the vault. Derived
     /// from where the file actually is, never from its contents, so a note dragged
     /// between folders in Finder is in the folder Finder says it is in.
@@ -32,6 +35,7 @@ public struct Note: Sendable, Equatable {
         transcript: String = "",
         summary: String = "",
         tags: [String] = [],
+        style: String? = nil,
         folder: String? = nil,
         fileURL: URL? = nil
     ) {
@@ -41,6 +45,7 @@ public struct Note: Sendable, Equatable {
         self.transcript = transcript
         self.summary = summary
         self.tags = tags
+        self.style = style
         self.folder = folder
         self.fileURL = fileURL
     }
@@ -206,6 +211,7 @@ public actor NoteWriter {
                 note.startedAt = ISO8601DateFormatter().date(from: String(line.dropFirst(6))) ?? Date()
             }
             if line.hasPrefix("tags: ") { note.tags = Self.tags(from: String(line.dropFirst(6))) }
+            if line.hasPrefix("style: ") { note.style = String(line.dropFirst(7)) }
             index += 1
         }
         var section = ""
@@ -242,6 +248,7 @@ public actor NoteWriter {
         date: \(stamp)
         """
         if !note.tags.isEmpty { front += "\ntags: " + note.tags.joined(separator: ", ") }
+        if let style = note.style, !style.isEmpty { front += "\nstyle: " + style }
         var out = front + """
 
         ---

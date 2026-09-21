@@ -149,3 +149,29 @@ private extension Note {
         self.init(title: title, thoughts: thoughtsFirst, tags: tags)
     }
 }
+
+// MARK: - Style
+
+@Test func styleSurvivesTheRoundTrip() {
+    var note = Note(title: "Kickoff", tags: ["client"])
+    note.style = "Discovery call"
+    note.thoughts = "Body text"
+    let parsed = NoteWriter.parse(NoteWriter.markdown(for: note))
+    #expect(parsed?.style == "Discovery call")
+    // The style line sits in the front matter beside the tags, so the risk is the two
+    // running together or the body being swallowed.
+    #expect(parsed?.tags == ["client"])
+    #expect(parsed?.thoughts == "Body text")
+}
+
+@Test func aNoteWithNoStyleWritesNoStyleLine() {
+    let markdown = NoteWriter.markdown(for: Note(title: "Kickoff"))
+    #expect(!markdown.contains("style:"))
+    #expect(NoteWriter.parse(markdown)?.style == nil)
+}
+
+@Test func aStyleWithoutTagsStillLandsInTheFrontMatter() {
+    var note = Note(title: "Kickoff")
+    note.style = "Brainstorm"
+    #expect(NoteWriter.parse(NoteWriter.markdown(for: note))?.style == "Brainstorm")
+}
