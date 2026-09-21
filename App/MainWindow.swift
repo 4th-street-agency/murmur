@@ -85,7 +85,7 @@ struct MainWindow: View {
         notetaker.startNote(
             from: meeting,
             template: NoteTemplate.suggested(
-                for: meeting.title, from: settings.document.noteTemplates)
+                for: meeting.title, from: settings.templates)
         )
         selection = .notetaker
     }

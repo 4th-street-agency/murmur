@@ -5,6 +5,7 @@ import MurmurCore
 import Refinery
 import SettingsKit
 import SwiftUI
+import Vault
 
 /// The settings document, as live state the whole window can read and edit.
 ///
@@ -17,10 +18,45 @@ final class AppSettings: ObservableObject {
         didSet { try? store.save(document) }
     }
 
+    /// The note templates, read from the vault rather than from this document.
+    ///
+    /// They used to live in the settings file, which is under Application Support and so
+    /// never reaches the phone. A template is Markdown with a name on it, so it belongs in
+    /// the folder the two devices already share.
+    @Published private(set) var templates: [NoteTemplate] = []
+
     private let store = SettingsStore()
 
     init() {
         document = SettingsStore().load()
+        loadTemplates()
+    }
+
+    /// Reads the vault's templates, seeding it the first time from whatever was in the
+    /// settings file, so a user's own edited list migrates instead of being replaced.
+    func loadTemplates() {
+        let store = TemplateStore(root: vaultRoot)
+        let existing = document.noteTemplates
+        Task {
+            try? await store.seedIfMissing(with: existing.isEmpty ? NoteTemplate.defaults : existing)
+            templates = await store.list()
+        }
+    }
+
+    func saveTemplate(_ template: NoteTemplate) {
+        let store = TemplateStore(root: vaultRoot)
+        Task {
+            try? await store.save(template)
+            templates = await store.list()
+        }
+    }
+
+    func deleteTemplate(_ template: NoteTemplate) {
+        let store = TemplateStore(root: vaultRoot)
+        Task {
+            try? await store.delete(template)
+            templates = await store.list()
+        }
     }
 
     var settingsFileURL: URL { store.fileURL }

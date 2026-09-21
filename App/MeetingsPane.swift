@@ -98,9 +98,9 @@ struct MeetingsPane: View {
                     ForEach(meetings) { meeting in
                         MeetingRow(
                             meeting: meeting,
-                            templates: settings.document.noteTemplates,
+                            templates: settings.templates,
                             suggested: NoteTemplate.suggested(
-                                for: meeting.title, from: settings.document.noteTemplates)
+                                for: meeting.title, from: settings.templates)
                         ) { template in start(meeting, template: template) }
                     }
                 }

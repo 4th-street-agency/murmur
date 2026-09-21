@@ -435,7 +435,7 @@ private struct NoteList: View {
 
     /// The templates that actually shape a note, which is all of them bar the empty one.
     private var shaped: [NoteTemplate] {
-        settings.document.noteTemplates.filter {
+        settings.templates.filter {
             $0.name.caseInsensitiveCompare(NoteTemplate.blank.name) != .orderedSame
         }
     }
@@ -1020,7 +1020,7 @@ private struct NoteDetail: View {
             .fixedSize()
 
             Menu {
-                ForEach(settings.document.noteTemplates) { template in
+                ForEach(settings.templates) { template in
                     Button(template.name) { model.apply(template) }
                 }
             } label: {

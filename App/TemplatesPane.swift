@@ -8,8 +8,15 @@ import SwiftUI
 struct TemplatesPane: View {
     @ObservedObject var settings: AppSettings
     @State private var selectedID: UUID?
+    /// The template being edited, held locally.
+    ///
+    /// Typing writes here and a save follows shortly after, rather than writing a file per
+    /// keystroke: each template is its own file in the vault now, and the vault is
+    /// somewhere the user's sync provider is watching.
+    @State private var draft: NoteTemplate?
+    @State private var saving: Task<Void, Never>?
 
-    private var templates: [NoteTemplate] { settings.document.noteTemplates }
+    private var templates: [NoteTemplate] { settings.templates }
 
     var body: some View {
         PaneCanvas {
@@ -28,13 +35,25 @@ struct TemplatesPane: View {
             HStack {
                 Spacer()
                 Button("Restore the shipped templates") {
-                    settings.document.noteTemplates = NoteTemplate.defaults
-                    selectedID = settings.document.noteTemplates.first?.id
+                    for template in NoteTemplate.defaults { settings.saveTemplate(template) }
+                    selectedID = NoteTemplate.defaults.first?.id
                 }
                 .buttonStyle(.link).font(.caption)
             }
         }
-        .onAppear { if selectedID == nil { selectedID = templates.first?.id } }
+        .onAppear {
+            settings.loadTemplates()
+            if selectedID == nil { selectedID = templates.first?.id }
+        }
+        .onChange(of: selectedID) { _, _ in
+            // Whatever was being typed is written before moving on, or switching rows
+            // would quietly discard it.
+            flush()
+            draft = templates.first { $0.id == selectedID }
+        }
+        .onChange(of: settings.templates) { _, new in
+            if draft == nil { draft = new.first { $0.id == selectedID } }
+        }
     }
 
     private var list: some View {
@@ -71,8 +90,10 @@ struct TemplatesPane: View {
     }
 
     @ViewBuilder private var editor: some View {
-        if let index = templates.firstIndex(where: { $0.id == selectedID }) {
-            let binding = $settings.document.noteTemplates[index]
+        if draft != nil, let current = draft {
+            let binding = Binding<NoteTemplate>(
+                get: { draft ?? current },
+                set: { draft = $0; scheduleSave() })
             VStack(alignment: .leading, spacing: 14) {
                 TextField("Name", text: binding.name)
                     .textFieldStyle(.plain)
@@ -109,8 +130,8 @@ struct TemplatesPane: View {
                 }
 
                 HStack {
-                    Button("Duplicate") { duplicate(templates[index]) }
-                    Button("Delete", role: .destructive) { delete(templates[index]) }
+                    Button("Duplicate") { duplicate(current) }
+                    Button("Delete", role: .destructive) { delete(current) }
                         // Something has to remain selectable, or "New note" offers nothing.
                         .disabled(templates.count <= 1)
                     Spacer()
@@ -122,9 +143,26 @@ struct TemplatesPane: View {
         }
     }
 
+    /// Writes the draft after a pause, and once more when leaving it.
+    private func scheduleSave() {
+        saving?.cancel()
+        guard let draft else { return }
+        saving = Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            settings.saveTemplate(draft)
+        }
+    }
+
+    private func flush() {
+        saving?.cancel()
+        if let draft { settings.saveTemplate(draft) }
+    }
+
     private func add() {
         let new = NoteTemplate(name: "New template", body: "## \n- \n")
-        settings.document.noteTemplates.append(new)
+        settings.saveTemplate(new)
+        draft = new
         selectedID = new.id
     }
 
@@ -135,12 +173,15 @@ struct TemplatesPane: View {
         // Hints are dropped: two templates claiming the same title would make the
         // suggestion depend on list order, which is not something a user can see.
         copy.titleHints = []
-        settings.document.noteTemplates.append(copy)
+        settings.saveTemplate(copy)
+        draft = copy
         selectedID = copy.id
     }
 
     private func delete(_ template: NoteTemplate) {
-        settings.document.noteTemplates.removeAll { $0.id == template.id }
-        selectedID = settings.document.noteTemplates.first?.id
+        saving?.cancel()
+        draft = nil
+        settings.deleteTemplate(template)
+        selectedID = templates.first { $0.id != template.id }?.id
     }
 }

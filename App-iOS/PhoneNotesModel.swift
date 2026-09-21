@@ -77,9 +77,14 @@ final class PhoneNotesModel: ObservableObject {
 
     func refresh() {
         let writer = self.writer
+        let library = TemplateStore(root: root)
         Task {
             notes = await writer.list()
             folders = await writer.folderNames()
+            // Seeded only when the folder is absent, which on a shared vault means the
+            // Mac has not been here yet. A phone-first user still gets a starting set.
+            try? await library.seedIfMissing(with: NoteTemplate.defaults)
+            templates = await library.list()
         }
     }
 
@@ -110,11 +115,8 @@ final class PhoneNotesModel: ObservableObject {
         }
     }
 
-    /// The shapes a note can start in.
-    ///
-    /// The shipped defaults, not the Mac's edited list: those live in Application Support
-    /// rather than in the vault, so nothing syncs them to a phone.
-    var templates: [NoteTemplate] { NoteTemplate.defaults }
+    /// The shapes a note can start in, read from the vault so the Mac's edits arrive here.
+    @Published private(set) var templates: [NoteTemplate] = []
 
     @discardableResult
     func createFolder(named raw: String) async -> String? {
