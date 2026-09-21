@@ -402,21 +402,35 @@ private struct NoteList: View {
     }
 
     private var newNoteMenu: some View {
-        // A menu rather than a button: choosing the shape of a note is a decision
-        // worth making before the meeting starts, not while someone is talking.
+        // A menu rather than a button: choosing the shape of a note is a decision worth
+        // making before the meeting starts, not while someone is talking.
+        //
+        // No primary action. With one, a click made a blank note and the templates were
+        // reachable only from a chevron most clicks never touched, so the choice was made
+        // by not making it. Opening the menu costs one click and offers Blank in it.
         Menu {
-            ForEach(settings.document.noteTemplates) { template in
+            // Offered explicitly rather than relied on from the stored list, which the
+            // user can edit and empty. Any stored template of the same name is dropped
+            // so the choice never appears twice.
+            Button("Blank") { start(NoteTemplate.blank) }
+            Divider()
+            ForEach(shaped) { template in
                 Button(template.name) { start(template) }
             }
         } label: {
             Label("New note", systemImage: "plus")
-        } primaryAction: {
-            start(NoteTemplate.blank)
         }
         .menuStyle(.button)
         .buttonStyle(PrimaryPill())
         .menuIndicator(.visible)
         .fixedSize()
+    }
+
+    /// The templates that actually shape a note, which is all of them bar the empty one.
+    private var shaped: [NoteTemplate] {
+        settings.document.noteTemplates.filter {
+            $0.name.caseInsensitiveCompare(NoteTemplate.blank.name) != .orderedSame
+        }
     }
 
     /// A note started inside a folder is filed there, and picks up that folder's tags.
