@@ -3,6 +3,10 @@
 #
 # The upload itself is left to the Organizer on purpose: it needs your App Store Connect
 # credentials, and this script has no business handling them.
+#
+# -allowProvisioningUpdates lets Xcode create the signing certificate and the provisioning
+# profile on first run. Signing in to Xcode does not create either of them, so without
+# this the first archive fails on a machine that has only ever had an Apple ID added.
 set -euo pipefail
 
 if [ -z "${MURMUR_TEAM_ID:-}" ]; then
@@ -22,6 +26,7 @@ xcodebuild -project Murmur.xcodeproj \
   -configuration Release \
   -destination 'generic/platform=iOS' \
   -archivePath "$ARCHIVE" \
+  -allowProvisioningUpdates \
   DEVELOPMENT_TEAM="$MURMUR_TEAM_ID" \
   archive
 
