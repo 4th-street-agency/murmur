@@ -113,6 +113,24 @@ In this order, because each one can invalidate what follows:
    write is the failure that would waste the most time later.
 4. **Recording survives the screen locking**, which is what a meeting actually looks like.
 
+### What the first build answered, 2026-09-21
+
+Measured on the iPhone 17 Pro simulator, which settles less than a device would but more
+than reading did.
+
+| Spike | Result |
+|---|---|
+| 1. Parakeet on iOS | **Loads.** Downloaded and memory-mapped all five components: Encoder, Decoder, JointDecision, Preprocessor and the vocabulary. Transcription of real speech is still unmeasured. |
+| 2. Foundation Models | **Not answerable here.** The simulator has no model catalog at all: `com.apple.UnifiedAssetFramework Code=5000, there are no underlying assets`. |
+| 3. Bookmarks | Not yet exercised. |
+| 4. Screen lock | Not yet exercised. The background audio mode is declared. |
+
+Spike 2 produced a finding worth keeping whatever the platform:
+**`SystemLanguageModel.default.availability` is not a predicate for whether generation will
+succeed.** It reported `.available` while every request failed. The summariser no longer
+treats the availability check as sufficient, and says what to do when generation fails.
+
+
 ## 7. Risks
 
 | Risk | What it means |
