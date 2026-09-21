@@ -108,6 +108,12 @@ public actor MicRecorder {
         let engine = AVAudioEngine()
         self.engine = engine
 
+        #if os(iOS)
+        // The phone has to be told what the microphone is for before the engine opens it.
+        try Self.beginSession()
+        #endif
+
+        #if os(macOS)
         // Only when the user picked a specific device. `.systemDefault` deliberately does
         // nothing here: Murmur records where macOS points, including Bluetooth.
         if let deviceID = AudioDevices.resolve(inputDevice) {
@@ -133,6 +139,7 @@ public actor MicRecorder {
             // Nothing was requested, so nothing could be dishonoured.
             lastTakeHonouredDeviceChoice = true
         }
+        #endif
 
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -141,7 +148,9 @@ public actor MicRecorder {
             state = .idle
             throw MurmurError.captureFailed(reason: "no input device available")
         }
+        #if os(macOS)
         lastTakeUsedDegradedInput = AudioDevices.isDegraded(sampleRate: format.sampleRate)
+        #endif
 
         // The AsyncStream is the ordering guarantee: `yield` is FIFO and one consumer
         // appends serially. Spawning an unstructured Task per buffer is neither ordered
@@ -179,6 +188,31 @@ public actor MicRecorder {
         }
     }
 
+    #if os(iOS)
+    /// Claims the microphone for recording.
+    ///
+    /// `.record` rather than `.playAndRecord`, because nothing is played back while a note
+    /// is being taken, and the narrower category is the one that does not interrupt.
+    /// `.measurement` mode turns off the processing that flatters a phone call and hurts a
+    /// transcript: automatic gain, noise suppression and the rest are tuned for a voice
+    /// held to an ear, not a table of people.
+    private static func beginSession() throws {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.record, mode: .measurement)
+            try session.setActive(true)
+        } catch {
+            throw MurmurError.captureFailed(reason: error.localizedDescription)
+        }
+    }
+
+    /// Not throwing: a take that recorded is not going to be failed over the tidy-up.
+    private static func endSession() {
+        try? AVAudioSession.sharedInstance()
+            .setActive(false, options: .notifyOthersOnDeactivation)
+    }
+    #endif
+
     private func accept(_ chunk: Chunk) {
         switch chunk {
         case .samples(let samples): captured.append(contentsOf: samples)
@@ -206,6 +240,12 @@ public actor MicRecorder {
         // Released only after the drain, and never merely stopped: holding this engine is
         // what left the headset in its hands-free profile between takes.
         engine = nil
+
+        #if os(iOS)
+        // Handed back for the same reason the engine is: an app that keeps the session
+        // active keeps the microphone indicator lit and keeps other audio ducked.
+        Self.endSession()
+        #endif
 
         let samples = captured
         state = .idle

@@ -1,3 +1,6 @@
+// AudioHardwareCreateProcessTap is macOS only. The phone records the room through its
+// microphone, which is what an in-person meeting sounds like anyway.
+#if os(macOS)
 import AVFoundation
 import CoreAudio
 import FluidAudio
@@ -263,3 +266,4 @@ public actor SystemAudioRecorder {
         return value.takeRetainedValue() as String
     }
 }
+#endif

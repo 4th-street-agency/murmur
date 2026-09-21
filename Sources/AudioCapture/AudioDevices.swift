@@ -1,3 +1,6 @@
+// Device selection is a CoreAudio concept. On iOS the route is chosen by the system
+// and by the user in Control Centre, and an app that overrode it would be wrong.
+#if os(macOS)
 import CoreAudio
 import Foundation
 import MurmurCore
@@ -125,3 +128,4 @@ public enum AudioDevices {
         return value
     }
 }
+#endif

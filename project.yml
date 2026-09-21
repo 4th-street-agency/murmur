@@ -11,7 +11,7 @@ targets:
   Murmur:
     type: application
     platform: macOS
-    sources: [App]
+    sources: [App, Shared]
     info:
       path: App/Info.plist
       properties:
@@ -53,3 +53,50 @@ targets:
         SWIFT_VERSION: "6.0"
         MARKETING_VERSION: "0.1.0"
         CODE_SIGN_IDENTITY: "Murmur Dev"
+
+  # The phone. One feature, the notetaker, on the same packages as the Mac.
+  MurmurPhone:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources: [App-iOS, Shared]
+    info:
+      path: App-iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Murmur
+        CFBundleShortVersionString: "0.1.0"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSMicrophoneUsageDescription: "Murmur records the room so it can write the note for you. The recording and the transcript stay on this iPhone."
+        # Recording has to survive the screen going off. A meeting is exactly the
+        # situation where the phone is face down on a table.
+        UIBackgroundModes:
+          - audio
+        # The vault is a folder of Markdown files, so it should be reachable in Files
+        # and syncable by whatever the user already runs.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+    dependencies:
+      - package: MurmurKit
+        product: SpeechCore
+      - package: MurmurKit
+        product: AudioCapture
+      - package: MurmurKit
+        product: Vault
+      - package: MurmurKit
+        product: SettingsKit
+      - package: MurmurKit
+        product: Intelligence
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.isaacwinters.murmur.phone
+        SWIFT_VERSION: "6.0"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        # Phone only. An iPad build would be a different layout, not a free one.
+        TARGETED_DEVICE_FAMILY: "1"
+        # Left to Xcode and whichever team is signed in. There is no team on this
+        # machine yet, so simulator builds pass CODE_SIGNING_ALLOWED=NO instead.
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO

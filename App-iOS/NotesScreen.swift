@@ -1,0 +1,166 @@
+import SwiftUI
+import Vault
+
+/// The list. Opened in a hurry, so one large button and everything else out of the way.
+struct NotesScreen: View {
+    @ObservedObject var vault: VaultLocation
+    @ObservedObject var model: PhoneNotesModel
+
+    @State private var query = ""
+    @State private var folder: String?
+    @State private var showingNote = false
+    @State private var showingSettings = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !model.folders.isEmpty {
+                    Section {
+                        folderPicker
+                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    }
+                }
+                Section {
+                    if visible.isEmpty {
+                        Text(emptyMessage)
+                            .foregroundStyle(.secondary)
+                            .font(.callout)
+                    } else {
+                        ForEach(visible, id: \.startedAt) { note in
+                            Button {
+                                model.open(note)
+                                showingNote = true
+                            } label: {
+                                NoteRow(note: note, showsFolder: folder == nil)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Notes")
+            .searchable(text: $query, prompt: "Search notes, or #tag")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        model.newNote(folder: folder)
+                        showingNote = true
+                    } label: {
+                        Label("New note", systemImage: "square.and.pencil")
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if model.isPreparingModel { modelBanner }
+            }
+            // Driven by a flag rather than by the note itself: which note is open is
+            // already the model's business, and routing on the value would mean making
+            // `Note` hashable to satisfy navigation rather than because it is a key.
+            .navigationDestination(isPresented: $showingNote) {
+                NoteScreen(model: model)
+            }
+            .sheet(isPresented: $showingSettings) {
+                SettingsScreen(vault: vault)
+            }
+            .refreshable { model.refresh() }
+            .onAppear { model.refresh() }
+        }
+    }
+
+    /// Said out loud, because the first launch fetches a 451MB model and a quiet wait
+    /// looks exactly like a broken app.
+    private var modelBanner: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text("Getting the speech model ready. This happens once.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private var folderPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                FolderChip(name: "All", selected: folder == nil) { folder = nil }
+                ForEach(model.folders, id: \.self) { name in
+                    FolderChip(name: name, selected: folder == name) { folder = name }
+                }
+            }
+        }
+    }
+
+    private var emptyMessage: String {
+        if !query.trimmingCharacters(in: .whitespaces).isEmpty { return "Nothing matches that." }
+        if folder != nil { return "This folder is empty." }
+        return "No notes yet. Tap the pencil to start one."
+    }
+
+    private var visible: [Note] {
+        let base = folder.map { name in model.notes.filter { $0.folder == name } } ?? model.notes
+        return NoteSearch.filter(base, query: query)
+    }
+}
+
+private struct FolderChip: View {
+    let name: String
+    let selected: Bool
+    let tap: () -> Void
+
+    var body: some View {
+        Button(action: tap) {
+            Text(name)
+                .font(.subheadline)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color(.secondarySystemFill)))
+                .foregroundStyle(selected ? Color.accentColor : .primary)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct NoteRow: View {
+    let note: Note
+    let showsFolder: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: note.transcript.isEmpty ? "doc.text" : "waveform")
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
+                .frame(width: 32, height: 32)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(.secondarySystemFill)))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(note.displayTitle).font(.body.weight(.medium)).lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(note.startedAt, format: .dateTime.month().day().hour().minute())
+                    if showsFolder, let folder = note.folder {
+                        Text("\u{00B7}")
+                        Text(folder)
+                    }
+                    if !note.tags.isEmpty {
+                        Text("\u{00B7}")
+                        Text(note.tags.map { "#\($0)" }.joined(separator: " ")).lineLimit(1)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 2)
+    }
+}
