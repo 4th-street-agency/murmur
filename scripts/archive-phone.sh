@@ -28,6 +28,20 @@ UPLOAD=no
 [ "${1:-}" = "--upload" ] && UPLOAD=yes
 
 cd "$(dirname "$0")/.."
+
+# App Store Connect refuses anything built by a beta Xcode: "Unsupported SDK or Xcode
+# version". This machine has the beta selected by xcode-select, so the upload failed after
+# a full build and a full upload. Pinned here rather than changed globally, because
+# xcode-select is the whole machine's setting and belongs to whoever set it.
+if [ -d /Applications/Xcode.app/Contents/Developer ]; then
+  export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+elif [[ "$(xcode-select -p)" == *"Xcode-beta"* ]]; then
+  echo "Only a beta Xcode is installed. App Store Connect will refuse the upload." >&2
+  echo "Install a release Xcode from developer.apple.com/download/applications." >&2
+  exit 1
+fi
+echo "Using $(xcodebuild -version | head -1) from $(dirname "$(dirname "${DEVELOPER_DIR:-$(xcode-select -p)}")")"
+
 command -v xcodegen >/dev/null && xcodegen generate
 
 OUT="${TMPDIR:-/tmp}/murmur-phone-$(date +%Y%m%d-%H%M%S)"

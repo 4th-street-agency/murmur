@@ -57,6 +57,15 @@ Internal testing does not need Beta App Review, so the build is usable within ab
 fifteen minutes of processing. Add yourself as an internal tester in App Store Connect →
 your app → TestFlight → Internal Testing, and install the TestFlight app on the iPhone.
 
+## Why the script pins a release Xcode
+
+App Store Connect refuses any build made by a beta Xcode: "Unsupported SDK or Xcode
+version". This machine has the beta selected by `xcode-select`, so the first upload failed
+after a complete build and a complete upload, which is the most expensive place to find
+out. The script now points `DEVELOPER_DIR` at `/Applications/Xcode.app` for its own run
+rather than changing `xcode-select`, which is a machine-wide setting belonging to whoever
+set it.
+
 ## Why the script archives unsigned and signs afterwards
 
 It looks backwards and is not. `xcodebuild archive` with automatic signing demands an iOS
