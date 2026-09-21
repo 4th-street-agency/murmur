@@ -117,7 +117,65 @@ public struct FoundationModelsSummarizer: Summarizing {
         return written.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Names an untitled note from what is in it.
+    ///
+    /// Separate from the summary rather than asked for in the same breath, because a
+    /// prompt that must return two things in one reply returns neither reliably, and the
+    /// title has to survive being put straight into a filename.
+    public func suggestTitle(thoughts: String, transcript: String) async throws -> String {
+        let source = Self.source(thoughts: thoughts, transcript: transcript)
+        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw MurmurError.transcriptionFailed(reason: "There is nothing to name.")
+        }
+        let session = LanguageModelSession(instructions: Self.titleInstructions)
+        let raw = try await Self.generate(session, """
+            Name this note.
+
+            \(Self.chunk(source, budget: Self.chunkBudget).first ?? source)
+            """)
+        guard let title = Self.cleanTitle(raw) else {
+            throw MurmurError.transcriptionFailed(reason: "No title could be written.")
+        }
+        return title
+    }
+
+    /// Makes a model's answer usable as a title.
+    ///
+    /// Asked for a title, a model will sometimes wrap it in quotes, end it with a full
+    /// stop, or add a line explaining its choice. None of that belongs in a note's name,
+    /// and the name becomes a filename, so it is cleaned rather than trusted.
+    public nonisolated static func cleanTitle(_ raw: String) -> String? {
+        // First line only: the explanation, when there is one, comes after.
+        var text = raw.split(separator: "\n").first.map(String.init) ?? ""
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let quotes: Set<Character> = ["\"", "'", "\u{201C}", "\u{201D}", "\u{2018}", "\u{2019}"]
+        while let first = text.first, quotes.contains(first) {
+            text = String(text.dropFirst()).trimmingCharacters(in: .whitespaces)
+        }
+        while let last = text.last, quotes.contains(last) {
+            text = String(text.dropLast()).trimmingCharacters(in: .whitespaces)
+        }
+        // A title is not a sentence.
+        while let last = text.last, last == "." {
+            text = String(text.dropLast()).trimmingCharacters(in: .whitespaces)
+        }
+        text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+
+        guard !text.isEmpty else { return nil }
+        return String(text.prefix(60)).trimmingCharacters(in: .whitespaces)
+    }
+
     // MARK: - Prompting
+
+    static let titleInstructions = """
+        You name notes. Reply with the title and nothing else.
+
+        Six words at most. Name what the note is about, the way a person would say it to a \
+        colleague. No quotation marks, no full stop, and never begin with "Notes on", \
+        "Summary of" or "Meeting about": the reader already knows it is a note.
+        """
+
 
     /// The rule that matters most: a summary nobody can trust is worse than no summary,
     /// so invention is called out explicitly rather than hoped against.

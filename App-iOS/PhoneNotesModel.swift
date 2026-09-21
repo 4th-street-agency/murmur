@@ -158,6 +158,7 @@ final class PhoneNotesModel: ObservableObject {
         let samples = await recorder.stop()
         self.recorder = nil
 
+        var transcribed = false
         guard !samples.isEmpty else {
             phase = .idle
             await endActivity()
@@ -172,6 +173,7 @@ final class PhoneNotesModel: ObservableObject {
             } else {
                 // Appended: one note can hold several recorded stretches.
                 note.transcript += note.transcript.isEmpty ? text : "\n\n\(text)"
+                transcribed = true
             }
         } catch {
             problem = "Could not transcribe. \(error.localizedDescription)"
@@ -179,6 +181,11 @@ final class PhoneNotesModel: ObservableObject {
         phase = .idle
         await endActivity()
         save()
+
+        // A recording that just ended has a natural finish, and writing the summary is the
+        // whole reason it was recorded. On the Mac this waits to be asked, because a note
+        // typed by hand may be mid-thought; a recording that has stopped is not.
+        if transcribed { generateSummary(namingIfUntitled: true) }
     }
 
     /// iOS asks once, and the answer lives in Settings afterwards.
@@ -256,7 +263,11 @@ final class PhoneNotesModel: ObservableObject {
         summariserUnavailableReason = summarizer.unavailableReason
     }
 
-    func generateSummary() {
+    /// Writes the summary, and names the note when it has no name of its own.
+    ///
+    /// `namingIfUntitled` is only true for the automatic pass after a recording. Pressing
+    /// Summarise on a note you titled yourself must never rename it.
+    func generateSummary(namingIfUntitled: Bool = false) {
         guard canSummarise else { return }
         isSummarising = true
         phase = .summarising
@@ -269,6 +280,16 @@ final class PhoneNotesModel: ObservableObject {
                     transcript: note.transcript
                 )
                 self.note.summary = summary
+
+                if namingIfUntitled, self.note.title.trimmingCharacters(
+                    in: .whitespacesAndNewlines).isEmpty {
+                    // Failing to name it is not a failure worth reporting. The summary
+                    // arrived, and "Untitled note" is a workable name.
+                    if let suggested = try? await summarizer.suggestTitle(
+                        thoughts: note.thoughts, transcript: note.transcript) {
+                        self.note.title = suggested
+                    }
+                }
                 save()
             } catch {
                 problem = error.localizedDescription

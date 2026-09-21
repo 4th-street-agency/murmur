@@ -55,10 +55,18 @@ struct NotesScreen: View {
                     SearchField(query: $query)
                     newNoteButton
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 14)
                 .padding(.top, 10)
-                .padding(.bottom, 4)
-                .background(.bar)
+                // A solid background rather than `.bar`. The material renders its content
+                // vibrantly, which blended the button's `Color.primary` fill into a mid
+                // grey instead of the black the Mac uses.
+                .background {
+                    Color(.systemBackground)
+                        .overlay(alignment: .top) {
+                            Divider().opacity(0.5)
+                        }
+                        .ignoresSafeArea()
+                }
             }
             // Driven by a flag rather than by the note itself: which note is open is
             // already the model's business, and routing on the value would mean making
@@ -85,11 +93,19 @@ struct NotesScreen: View {
         } label: {
             Label("New note", systemImage: "square.and.pencil")
                 .font(.body.weight(.semibold))
+                // The Mac's primary button is `Color.primary` on the window background,
+                // so the phone uses the same pair rather than the system accent.
+                .foregroundStyle(Color(.systemBackground))
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 15)
+                .padding(.vertical, 16)
+                .background(
+                    // Continuous, and sized to sit inside the screen's own corner rather
+                    // than fight it: a capsule this wide reads as a separate object
+                    // floating in the bar, a nested radius reads as part of the phone.
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(Color.primary))
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.capsule)
+        .buttonStyle(.plain)
     }
 
     /// Said out loud, because the first launch fetches a 451MB model and a quiet wait
