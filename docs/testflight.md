@@ -44,14 +44,33 @@ register it first under Certificates, Identifiers & Profiles → Identifiers.
 
 ## 4. Build and upload
 
-    ./scripts/archive-phone.sh
+    ./scripts/archive-phone.sh --upload
 
-That archives, runs the App Store preflight, and opens the archive in Xcode's Organizer. Then: **Distribute App** →
+That archives, preflights, signs and sends the build. Leave off `--upload` to stop after
+signing and get an `.ipa` to inspect.
+
+The first run creates your distribution certificate and the App Store provisioning
+profile automatically. Neither needs a registered device. Then: **Distribute App** →
 **TestFlight Internal Only** → Next through the defaults → Upload.
 
 Internal testing does not need Beta App Review, so the build is usable within about
 fifteen minutes of processing. Add yourself as an internal tester in App Store Connect →
 your app → TestFlight → Internal Testing, and install the TestFlight app on the iPhone.
+
+## Why the script archives unsigned and signs afterwards
+
+It looks backwards and is not. `xcodebuild archive` with automatic signing demands an iOS
+App *Development* profile, and Apple will not issue one to a team with no registered
+devices, so a team that has never had a device plugged in cannot archive at all, even for
+a destination where no device is involved. Overriding the signing identity does not help:
+it conflicts with automatic signing.
+
+Exporting takes a different path. `-exportArchive` with method `app-store-connect` wants a
+distribution certificate and an App Store profile, neither tied to a device, and
+`-allowProvisioningUpdates` creates both. Measured here: the archive failed with "your team
+has no devices", and the export of the same unsigned archive succeeded and produced a
+build signed `Apple Distribution: Isaac Winters (TDJM7B2GDG)` carrying
+`beta-reports-active`, which is the TestFlight entitlement.
 
 ## What has been checked for you
 

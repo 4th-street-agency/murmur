@@ -1,12 +1,21 @@
 #!/bin/bash
-# Archives the iPhone app for TestFlight and opens it in Xcode's Organizer.
+# Builds a signed, TestFlight-ready .ipa of the iPhone app, and optionally uploads it.
 #
-# The upload itself is left to the Organizer on purpose: it needs your App Store Connect
-# credentials, and this script has no business handling them.
+#   ./scripts/archive-phone.sh            build and sign only
+#   ./scripts/archive-phone.sh --upload   also send it to App Store Connect
 #
-# -allowProvisioningUpdates lets Xcode create the signing certificate and the provisioning
-# profile on first run. Signing in to Xcode does not create either of them, so without
-# this the first archive fails on a machine that has only ever had an Apple ID added.
+# Why it archives unsigned and signs at export, which looks backwards:
+#
+# `xcodebuild archive` with automatic signing insists on an iOS App *Development*
+# provisioning profile, and Apple will not issue one to a team with no registered devices.
+# A team that has never had a device plugged in therefore cannot archive, even though the
+# build is destined for the App Store, where no device is involved. Overriding
+# CODE_SIGN_IDENTITY does not help either: it conflicts with automatic signing and fails.
+#
+# Exporting is a different path. `-exportArchive` with method app-store-connect asks for a
+# distribution certificate and an App Store profile, neither of which is tied to a device,
+# and `-allowProvisioningUpdates` creates both on first run. So the archive is made
+# unsigned and the export does the signing.
 set -euo pipefail
 
 if [ -z "${MURMUR_TEAM_ID:-}" ]; then
@@ -15,25 +24,64 @@ if [ -z "${MURMUR_TEAM_ID:-}" ]; then
   exit 1
 fi
 
+UPLOAD=no
+[ "${1:-}" = "--upload" ] && UPLOAD=yes
+
 cd "$(dirname "$0")/.."
 command -v xcodegen >/dev/null && xcodegen generate
 
-ARCHIVE="$HOME/Library/Developer/Xcode/Archives/$(date +%Y-%m-%d)/Murmur-phone-$(date +%H%M%S).xcarchive"
-mkdir -p "$(dirname "$ARCHIVE")"
+OUT="${TMPDIR:-/tmp}/murmur-phone-$(date +%Y%m%d-%H%M%S)"
+ARCHIVE="$OUT/MurmurPhone.xcarchive"
+mkdir -p "$OUT"
 
+echo "==> Archiving"
 xcodebuild -project Murmur.xcodeproj \
   -scheme MurmurPhone \
   -configuration Release \
   -destination 'generic/platform=iOS' \
   -archivePath "$ARCHIVE" \
-  -allowProvisioningUpdates \
-  DEVELOPMENT_TEAM="$MURMUR_TEAM_ID" \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
   archive
 
 echo
+echo "==> Preflight"
 "$(dirname "$0")/preflight-phone.sh" "$ARCHIVE/Products/Applications/MurmurPhone.app"
 
+if [ "$UPLOAD" = yes ]; then
+  DESTINATION=upload
+  echo
+  echo "==> Signing and uploading to App Store Connect"
+else
+  DESTINATION=export
+  echo
+  echo "==> Signing"
+fi
+
+cat > "$OUT/ExportOptions.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>method</key><string>app-store-connect</string>
+    <key>teamID</key><string>$MURMUR_TEAM_ID</string>
+    <key>signingStyle</key><string>automatic</string>
+    <key>uploadSymbols</key><true/>
+    <key>destination</key><string>$DESTINATION</string>
+</dict>
+</plist>
+PLIST
+
+xcodebuild -exportArchive \
+  -archivePath "$ARCHIVE" \
+  -exportPath "$OUT/export" \
+  -exportOptionsPlist "$OUT/ExportOptions.plist" \
+  -allowProvisioningUpdates
+
 echo
-echo "Archived to $ARCHIVE"
-echo "Opening the Organizer. Distribute App > TestFlight Internal Only > Upload."
-open -a Xcode "$ARCHIVE"
+if [ "$UPLOAD" = yes ]; then
+  echo "Uploaded. It appears in App Store Connect > your app > TestFlight after"
+  echo "processing, usually within about fifteen minutes."
+else
+  echo "Signed build: $OUT/export/MurmurPhone.ipa"
+  echo "Run again with --upload to send it, once the app record exists."
+fi
