@@ -45,6 +45,13 @@ public actor MicRecorder {
     private var continuation: AsyncStream<Chunk>.Continuation?
     private var drainTask: Task<Void, Never>?
     private var droppedBuffers = 0
+    /// Whether captured audio is being thrown away rather than kept.
+    ///
+    /// The engine keeps running while paused. Stopping it would release the input device,
+    /// which on a Bluetooth headset means a profile switch each way, and resuming would
+    /// have to reopen it: a pause that costs a second of dead air at both ends is not a
+    /// pause. The tap keeps arriving and the samples are discarded instead.
+    private var paused = false
     private var declinedStarts = 0
     private let inputDevice: InputDeviceSetting
 
@@ -93,6 +100,7 @@ public actor MicRecorder {
         state = .running
         captured.removeAll(keepingCapacity: true)
         droppedBuffers = 0
+        paused = false
         // Per-take facts, cleared per take. Both are written further down, after the input
         // format is known, so a take that fails the "no input device" guard below would
         // otherwise still report the previous take's device and route, and the media pauser
@@ -213,7 +221,20 @@ public actor MicRecorder {
     }
     #endif
 
+    /// Whether audio is currently being discarded.
+    public var isPaused: Bool { paused }
+
+    /// Stops keeping audio without giving up the microphone.
+    public func setPaused(_ value: Bool) {
+        guard state == .running else { return }
+        paused = value
+    }
+
     private func accept(_ chunk: Chunk) {
+        // Dropped here rather than in the tap: the tap is a real-time callback, and a
+        // discarded buffer should not be counted as a conversion failure, which is how
+        // the caller learns audio was lost.
+        guard !paused else { return }
         switch chunk {
         case .samples(let samples): captured.append(contentsOf: samples)
         case .conversionFailed:     droppedBuffers += 1

@@ -12,6 +12,7 @@ import Vault
 enum NotePhase: Equatable {
     case idle
     case recording
+    case paused
     case transcribing
     case summarising
 
@@ -19,12 +20,14 @@ enum NotePhase: Equatable {
         switch self {
         case .idle: "Record"
         case .recording: "Recording"
+        case .paused: "Paused"
         case .transcribing: "Transcribing\u{2026}"
         case .summarising: "Summarising\u{2026}"
         }
     }
 
-    var acceptsPress: Bool { self == .idle || self == .recording }
+    /// Pressing the button stops the take, whether it is running or paused.
+    var acceptsPress: Bool { self == .idle || self == .recording || self == .paused }
 }
 
 /// The phone's notetaker.
@@ -50,7 +53,8 @@ final class PhoneNotesModel: ObservableObject {
     @Published private(set) var summariserUnavailableReason: String?
     @Published private(set) var hasCheckedSummariser = false
 
-    var isRecording: Bool { phase == .recording }
+    /// True while a take is open, paused or not: both end by pressing stop.
+    var isRecording: Bool { phase == .recording || phase == .paused }
 
     var root: URL = VaultLocation.container { didSet { refresh() } }
 
@@ -218,6 +222,9 @@ final class PhoneNotesModel: ObservableObject {
             }
             phase = .recording
             startActivity()
+            // Claimed while recording and given back in `stop`, so a button pressed on a
+            // Live Activity that has already ended reaches nothing.
+            RecordingControl.shared.register { [weak self] in self?.togglePause() }
         } catch {
             self.recorder = nil
             phase = .idle
@@ -225,10 +232,24 @@ final class PhoneNotesModel: ObservableObject {
         }
     }
 
+    /// Keeps the microphone open and stops keeping what it hears.
+    func togglePause() {
+        guard phase == .recording || phase == .paused else { return }
+        let pausing = phase == .recording
+        phase = pausing ? .paused : .recording
+        if pausing { level = 0 }
+        let recorder = self.recorder
+        Task {
+            await recorder?.setPaused(pausing)
+            await updateActivity(pausing ? .paused : .recording, pausedAt: pausing ? Date() : nil)
+        }
+    }
+
     private func stop() async {
+        RecordingControl.shared.deregister()
         level = 0
         phase = .transcribing
-        await updateActivity(.transcribing)
+        await updateActivity(.transcribing, pausedAt: nil)
         guard let recorder else { phase = .idle; await endActivity(); return }
         let samples = await recorder.stop()
         self.recorder = nil
@@ -284,16 +305,19 @@ final class PhoneNotesModel: ObservableObject {
     /// record because the user turned Live Activities off.
     private func startActivity() {
         guard ActivityAuthorizationInfo().areActivitiesEnabled, activityID == nil else { return }
-        let state = RecordingAttributes.ContentState(startedAt: Date(), phase: .recording)
+        let state = RecordingAttributes.ContentState(
+            startedAt: Date(), pausedAt: nil, phase: .recording)
         activityID = try? Activity.request(
             attributes: RecordingAttributes(noteTitle: note.displayTitle),
             content: .init(state: state, staleDate: nil)
         ).id
     }
 
-    private func updateActivity(_ phase: RecordingAttributes.ContentState.Phase) async {
+    private func updateActivity(
+        _ phase: RecordingAttributes.ContentState.Phase, pausedAt: Date? = nil
+    ) async {
         guard let activityID else { return }
-        await Self.update(activityID, to: phase)
+        await Self.update(activityID, to: phase, pausedAt: pausedAt)
     }
 
     private func endActivity() async {
@@ -309,11 +333,21 @@ final class PhoneNotesModel: ObservableObject {
     }
 
     private nonisolated static func update(
-        _ id: String, to phase: RecordingAttributes.ContentState.Phase
+        _ id: String, to phase: RecordingAttributes.ContentState.Phase, pausedAt: Date?
     ) async {
         guard let activity = activity(id) else { return }
+        let previous = activity.content.state
+
+        // Resuming pushes the start forward by however long the pause lasted, so the
+        // clock counts recorded audio rather than wall time. Without this it freezes
+        // during the pause and then jumps, claiming minutes that were thrown away.
+        var startedAt = previous.startedAt
+        if phase == .recording, let wasPausedAt = previous.pausedAt {
+            startedAt = startedAt.addingTimeInterval(Date().timeIntervalSince(wasPausedAt))
+        }
+
         let state = RecordingAttributes.ContentState(
-            startedAt: activity.content.state.startedAt, phase: phase)
+            startedAt: startedAt, pausedAt: pausedAt, phase: phase)
         await activity.update(.init(state: state, staleDate: nil))
     }
 

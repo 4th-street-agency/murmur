@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -42,9 +43,7 @@ struct RecordingLiveActivity: Widget {
                         Text(context.state.phase.label)
                             .font(.caption.weight(.medium))
                         Spacer()
-                        Text("Murmur")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                        PauseButton(state: context.state)
                     }
                     .padding(.horizontal, 4)
                 }
@@ -79,6 +78,26 @@ private struct PulsingSymbol: View {
     }
 }
 
+/// Pauses and resumes the recording without opening the app.
+///
+/// Hidden while transcribing: there is nothing to pause by then, and a button that does
+/// nothing is worse than no button.
+private struct PauseButton: View {
+    let state: RecordingAttributes.ContentState
+
+    var body: some View {
+        if state.phase != .transcribing {
+            Button(intent: ToggleRecordingPause()) {
+                Image(systemName: state.phase == .paused ? "play.fill" : "pause.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .frame(width: 36, height: 30)
+            }
+            .buttonStyle(.bordered)
+            .tint(state.phase == .paused ? .green : .red)
+        }
+    }
+}
+
 /// Counts up on its own, from a date, so nothing has to be pushed to keep it moving.
 ///
 /// `Text(timerInterval:)` rather than `Text(_:style:.timer)`. The latter rendered as
@@ -89,8 +108,14 @@ private struct Elapsed: View {
     let state: RecordingAttributes.ContentState
 
     var body: some View {
-        Text(timerInterval: state.startedAt...Date.distantFuture, countsDown: false)
-            .multilineTextAlignment(.trailing)
+        // `pauseTime` freezes the clock where it stopped. Without it the count would
+        // climb through a pause and claim minutes that were never recorded.
+        Text(
+            timerInterval: state.startedAt...Date.distantFuture,
+            pauseTime: state.pausedAt,
+            countsDown: false
+        )
+        .multilineTextAlignment(.trailing)
     }
 }
 
@@ -113,6 +138,7 @@ private struct LockScreenView: View {
             Elapsed(state: state)
                 .font(.title2.monospacedDigit())
                 .foregroundStyle(.primary)
+            PauseButton(state: state)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)

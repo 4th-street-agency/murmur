@@ -212,13 +212,24 @@ struct NoteScreen: View {
     /// The record button. Large, and obvious from across a table: a phone that quietly
     /// stopped recording halfway through a meeting is worse than one that never started.
     private var recordBar: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
+            if model.isRecording {
+                Button {
+                    model.togglePause()
+                } label: {
+                    Image(systemName: model.phase == .paused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .frame(width: 54, height: 54)
+                        .background(Circle().fill(Color(.secondarySystemBackground)))
+                }
+                .buttonStyle(.plain)
+            }
             Button {
                 model.toggleRecording()
             } label: {
                 HStack(spacing: 10) {
                     ZStack {
-                        if model.isRecording {
+                        if model.phase == .recording {
                             Circle()
                                 .fill(Color.red.opacity(0.35))
                                 .frame(width: 14, height: 14)
@@ -229,7 +240,8 @@ struct NoteScreen: View {
                             ProgressView().controlSize(.small)
                         } else {
                             Circle()
-                                .fill(model.isRecording ? Color.red : Color.green)
+                                .fill(model.phase == .paused ? Color.orange
+                                    : model.isRecording ? Color.red : Color.green)
                                 .frame(width: 14, height: 14)
                         }
                     }
