@@ -38,15 +38,42 @@ public struct FoundationModelsSummarizer: Summarizing {
         case .available:
             return nil
         case .unavailable(.deviceNotEligible):
-            return "This Mac does not support Apple's on-device model."
+            return "This \(Self.deviceWord) does not support Apple's on-device model."
         case .unavailable(.appleIntelligenceNotEnabled):
-            return "Turn on Apple Intelligence in System Settings to summarise notes."
+            return "Turn on Apple Intelligence in \(Self.settingsWord) to summarise notes."
         case .unavailable(.modelNotReady):
             return "The on-device model is still downloading. Try again shortly."
         case .unavailable:
             return "Apple's on-device model is unavailable right now."
         @unknown default:
             return "Apple's on-device model is unavailable right now."
+        }
+    }
+
+    #if os(iOS)
+    private static let deviceWord = "iPhone"
+    private static let settingsWord = "Settings"
+    #else
+    private static let deviceWord = "Mac"
+    private static let settingsWord = "System Settings"
+    #endif
+
+    /// Runs a prompt, turning the framework's errors into something worth reading.
+    ///
+    /// `LanguageModelSession` throws errors whose `localizedDescription` is
+    /// "The operation couldn't be completed. (FoundationModels.LanguageModelError error
+    /// -1.)", which tells a user nothing and cannot be acted on. The most likely cause by
+    /// far is that the model's assets are not on the device yet: `availability` reports
+    /// `.available` before the weights have finished arriving, so the check above passes
+    /// and generation still fails. Measured in the iOS simulator, where the catalog is
+    /// empty: availability said available, and the request failed with error -1.
+    private static func generate(_ session: LanguageModelSession, _ prompt: String) async throws -> String {
+        do {
+            return try await session.respond(to: prompt).content
+        } catch {
+            throw MurmurError.transcriptionFailed(
+                reason: "Apple's on-device model could not be reached. It may still be "
+                    + "downloading, or Apple Intelligence may be off in \(Self.settingsWord).")
         }
     }
 
@@ -71,24 +98,23 @@ public struct FoundationModelsSummarizer: Summarizing {
             var parts: [String] = []
             for (index, chunk) in chunks.enumerated() {
                 let session = LanguageModelSession(instructions: Self.condenseInstructions)
-                let response = try await session.respond(to: """
+                parts.append(try await Self.generate(session, """
                     Part \(index + 1) of \(chunks.count) of a meeting. Note what was said, \
                     who said it, and anything decided or assigned. Keep it brief.
 
                     \(chunk)
-                    """)
-                parts.append(response.content)
+                    """))
             }
             condensed = parts.joined(separator: "\n\n")
         }
 
         let session = LanguageModelSession(instructions: Self.summaryInstructions)
-        let response = try await session.respond(to: """
+        let written = try await Self.generate(session, """
             Write the summary for a note titled "\(title)".
 
             \(condensed)
             """)
-        return response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        return written.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Prompting
