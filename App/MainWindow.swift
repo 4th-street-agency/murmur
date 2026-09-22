@@ -37,7 +37,12 @@ struct MainWindow: View {
         // at the top rather than as a labelled bar stacked on a sheet.
         .toolbar(removing: .title)
         .toolbarBackground(.hidden, for: .windowToolbar)
-        .frame(minWidth: 980, minHeight: 620)
+        // A quarter of what it was. 980 was wide enough to hold the sidebar and a
+        // comfortable detail pane side by side, which made the window impossible to park
+        // beside anything else. At this width the split view collapses the sidebar behind
+        // its toggle, which is the point: the notetaker is often the narrow thing next to
+        // the wide thing you are actually working in.
+        .frame(minWidth: 250, minHeight: 420)
         .onAppear {
             showingSetup = !settings.document.hasCompletedSetup
             // Started here rather than in the Meetings pane: a reminder that only worked

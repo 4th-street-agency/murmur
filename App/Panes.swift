@@ -10,14 +10,19 @@ import UserNotifications
 /// A pane's content. The sheet it sits on is drawn once, by the window.
 struct PaneCanvas<Content: View>: View {
     @ViewBuilder let content: () -> Content
+    /// Measured rather than assumed: 36pt of padding each side is most of a narrow window.
+    @State private var width: CGFloat = 0
+
+    private var inset: CGFloat { width > 0 && width < 460 ? 16 : 36 }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) { content() }
-                .padding(36)
+                .padding(inset)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }
 

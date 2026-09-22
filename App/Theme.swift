@@ -112,17 +112,30 @@ struct PaneHeader<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(Theme.pageTitle())
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        // Side by side when it fits, stacked when it does not. A serif page title and a
+        // pill button cannot share a line in a narrow window, and the pane is meant to be
+        // parked beside something else.
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) {
+                heading
+                Spacer(minLength: 16)
+                trailing()
             }
-            Spacer(minLength: 16)
-            trailing()
+            VStack(alignment: .leading, spacing: 12) {
+                heading
+                trailing()
+            }
+        }
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(Theme.pageTitle())
+            if let subtitle {
+                Text(subtitle)
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

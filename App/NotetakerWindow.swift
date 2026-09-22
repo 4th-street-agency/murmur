@@ -611,6 +611,10 @@ private struct FolderRow: View {
             Text("FOLDERS")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
+            // Scrolls sideways rather than overflowing. Seven fixed-width tiles are wider
+            // than a narrow window, and a row that simply spills is worse than one that
+            // can be pushed along.
+            ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 // First, and outside the six-folder count, because it is where notes
                 // come back to rather than another place to put them.
@@ -632,6 +636,8 @@ private struct FolderRow: View {
                 }
                 NewFolderTile(action: create)
                 Spacer(minLength: 0)
+            }
+            .padding(.vertical, 2)
             }
         }
         .padding(.top, 4)

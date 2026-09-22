@@ -97,7 +97,9 @@ struct Sidebar: View {
         .onChange(of: selection) { _, new in
             if Pane.dictationChildren.contains(new) { dictationExpanded = true }
         }
-        .navigationSplitViewColumnWidth(min: 190, ideal: 212, max: 260)
+        // The floor comes down with the window's: a sidebar that refuses to shrink is
+        // what stops a split view narrowing at all.
+        .navigationSplitViewColumnWidth(min: 150, ideal: 212, max: 260)
     }
 }
 
