@@ -308,6 +308,9 @@ private struct PairRows<Row: Identifiable & Equatable>: View {
 
 struct SettingsPane: View {
     @ObservedObject var settings: AppSettings
+    /// The calendars it can offer to watch. Shared with the Meetings screen so the list is
+    /// read once rather than by each pane that wants it.
+    @ObservedObject var meetings: MeetingsModel
     /// Passed in rather than observed, because Settings needs the one line of status and
     /// not the rest of the delegate's changes.
     var delegateStatus: String = ""
@@ -448,7 +451,7 @@ struct SettingsPane: View {
                 }
                 SettingsRow(
                     title: "Remind me before a meeting",
-                    detail: "A notification shortly before each calendar meeting, with a button that opens a note already titled for it."
+                    detail: "A card rises from the bottom of the screen shortly before a meeting, with a button that joins the call and starts the note in one go."
                 ) {
                     Toggle("", isOn: $settings.document.remindsBeforeMeetings)
                         .toggleStyle(.switch)
@@ -467,6 +470,8 @@ struct SettingsPane: View {
                     .disabled(!settings.document.remindsBeforeMeetings)
                 }
             }
+
+            CalendarChoice(settings: settings, meetings: meetings)
 
             SettingsGroup(title: "Setup") {
                 SettingsRow(
@@ -542,5 +547,52 @@ struct SettingsPane: View {
         panel.directoryURL = settings.vaultRoot
         panel.prompt = "Use this folder"
         if panel.runModal() == .OK, let url = panel.url { settings.vaultRoot = url }
+    }
+}
+
+/// Which calendars are worth being reminded about.
+///
+/// Most calendars on a Mac are not meetings: a shared family calendar, a holidays feed, a
+/// subscribed schedule. Reminding about all of them trains the user to ignore the card,
+/// which costs more than the reminders are worth.
+private struct CalendarChoice: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var meetings: MeetingsModel
+
+    /// Nil in the document means every calendar, which is what someone who has never
+    /// opened this expects. Ticking anything writes an explicit list from then on.
+    private var chosen: Set<String> {
+        settings.document.meetingCalendarIDs.map(Set.init) ?? Set(meetings.calendars.map(\.id))
+    }
+
+    var body: some View {
+        SettingsGroup(title: "Calendars to watch") {
+            if meetings.calendars.isEmpty {
+                SettingsRow(
+                    title: "No calendars yet",
+                    detail: "Connect your calendar on the Meetings screen and they will appear here.",
+                    showsDivider: false
+                ) { EmptyView() }
+            } else {
+                ForEach(Array(meetings.calendars.enumerated()), id: \.element.id) { index, calendar in
+                    SettingsRow(
+                        title: calendar.title,
+                        detail: calendar.account.isEmpty ? "" : calendar.account,
+                        showsDivider: index < meetings.calendars.count - 1
+                    ) {
+                        Toggle("", isOn: Binding(
+                            get: { chosen.contains(calendar.id) },
+                            set: { on in
+                                var ids = chosen
+                                if on { ids.insert(calendar.id) } else { ids.remove(calendar.id) }
+                                settings.document.meetingCalendarIDs = Array(ids)
+                            }
+                        ))
+                        .toggleStyle(.switch)
+                        .disabled(!settings.document.remindsBeforeMeetings)
+                    }
+                }
+            }
+        }
     }
 }

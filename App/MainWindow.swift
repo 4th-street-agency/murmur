@@ -38,7 +38,17 @@ struct MainWindow: View {
         .toolbar(removing: .title)
         .toolbarBackground(.hidden, for: .windowToolbar)
         .frame(minWidth: 980, minHeight: 620)
-        .onAppear { showingSetup = !settings.document.hasCompletedSetup }
+        .onAppear {
+            showingSetup = !settings.document.hasCompletedSetup
+            // Started here rather than in the Meetings pane: a reminder that only worked
+            // after you had visited a screen would not be a reminder.
+            configureMeetings()
+            meetings.refresh()
+            meetings.startWatching()
+        }
+        .onChange(of: settings.document.remindsBeforeMeetings) { _, _ in configureMeetings() }
+        .onChange(of: settings.document.reminderMinutesBefore) { _, _ in configureMeetings() }
+        .onChange(of: settings.document.meetingCalendarIDs) { _, _ in configureMeetings() }
         .sheet(isPresented: $showingSetup) {
             OnboardingSheet(settings: settings) { showingSetup = false }
         }
@@ -67,14 +77,20 @@ struct MainWindow: View {
         case .dictionary: DictionaryPane(settings: settings)
         case .snippets: SnippetsPane(settings: settings)
         case .templates: TemplatesPane(settings: settings)
-        case .settings: SettingsPane(settings: settings, delegateStatus: delegate.status)
+        case .settings: SettingsPane(settings: settings, meetings: meetings, delegateStatus: delegate.status)
         }
+    }
+
+    /// Hands the meeting settings to the model, which is what decides when to remind.
+    private func configureMeetings() {
+        meetings.remindsBeforeMeetings = settings.document.remindsBeforeMeetings
+        meetings.reminderMinutesBefore = settings.document.reminderMinutesBefore
+        meetings.calendarIDs = settings.document.meetingCalendarIDs.map(Set.init)
     }
 
     private func handleTakeNotes(_ note: Notification) {
         guard let id = note.userInfo?[MeetingReminders.meetingIDKey] as? String else { return }
-        meetings.remindsBeforeMeetings = settings.document.remindsBeforeMeetings
-        meetings.reminderMinutesBefore = settings.document.reminderMinutesBefore
+        configureMeetings()
         meetings.refresh()
         guard let meeting = meetings.meeting(withID: id) else {
             // The calendar may have changed since the reminder was scheduled. Showing the

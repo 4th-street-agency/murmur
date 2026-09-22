@@ -1,3 +1,4 @@
+import AppKit
 import CalendarKit
 import MurmurCore
 import SwiftUI
@@ -8,36 +9,107 @@ final class MeetingsModel: ObservableObject {
     @Published private(set) var access: MeetingStore.Access = .notRequested
     @Published private(set) var isLoading = false
 
+    /// The calendars this Mac can see, for the setting that narrows them.
+    @Published private(set) var calendars: [CalendarSource] = []
+
     private let store = MeetingStore()
     private let reminders = MeetingReminders()
+    /// Built on first use, never at init.
+    ///
+    /// This model is a `@StateObject`, so its properties are created while the scene is
+    /// being built, and making an `NSPanel` at that moment stopped the main window from
+    /// ever appearing: the app launched, ran, and showed nothing. Found by launching it.
+    private lazy var panel = MeetingReminderPanel()
 
-    /// Kept in sync from settings so a changed lead time reschedules without a relaunch.
+    /// Kept in sync from settings so a changed lead time applies without a relaunch.
     var remindsBeforeMeetings = true
     var reminderMinutesBefore = 5
+    /// Which calendars are worth reminding about. Nil means all of them.
+    var calendarIDs: Set<String>? { didSet { if calendarIDs != oldValue { refresh() } } }
+
+    /// Meetings already put on screen, so a reminder is shown once rather than every tick.
+    private var reminded: Set<String> = []
+    private var ticker: Task<Void, Never>?
+    private var calendarObserver: NSObjectProtocol?
 
     func refresh() {
         access = store.access
         guard access == .granted else { return }
         isLoading = true
+        let ids = calendarIDs
         Task {
-            meetings = await store.upcoming()
+            meetings = await store.upcoming(calendarIDs: ids)
+            calendars = await store.calendars()
             isLoading = false
             await rescheduleReminders()
         }
     }
 
+    // MARK: - The on-screen reminder
+
+    /// Watches the clock so the card can appear at the right moment.
+    ///
+    /// A timer rather than a scheduled notification, because the card is drawn by this
+    /// app: there is nothing for the system to deliver. Fifteen seconds is close enough
+    /// for a reminder measured in minutes and cheap enough to leave running.
+    func startWatching() {
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            var ticks = 0
+            while !Task.isCancelled {
+                await self?.tick()
+                // A backstop for anything the change notification misses, at two minutes
+                // rather than five: a reminder five minutes ahead of a meeting added four
+                // minutes before it starts would otherwise never fire at all.
+                ticks += 1
+                if ticks % 8 == 0 { self?.refresh() }
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+
+        // The real fix for a stale list. A meeting created, moved or cancelled while the
+        // app is running should be known about at once, not at the next sweep. Found by
+        // making a meeting three minutes out and watching no card arrive.
+        if calendarObserver == nil {
+            calendarObserver = NotificationCenter.default.addObserver(
+                forName: MeetingStore.changed, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.refresh() }
+            }
+        }
+    }
+
+    private func tick() {
+        guard remindsBeforeMeetings, access == .granted else { return }
+        let now = Date()
+        let lead = TimeInterval(reminderMinutesBefore * 60)
+        // Anything already well underway is not worth interrupting for; two minutes of
+        // grace covers a reminder that fires just as a meeting begins.
+        guard let due = meetings.first(where: {
+            !reminded.contains($0.id)
+                && $0.startsAt > now.addingTimeInterval(-120)
+                && $0.startsAt <= now.addingTimeInterval(lead)
+        }) else { return }
+
+        reminded.insert(due.id)
+        panel.show(due) { meeting in
+            if let url = meeting.joinURL { NSWorkspace.shared.open(url) }
+            NotificationCenter.default.post(
+                name: MeetingReminders.takeNotesRequested,
+                object: nil,
+                userInfo: [MeetingReminders.meetingIDKey: meeting.id]
+            )
+        }
+    }
+
     func meeting(withID id: String) -> Meeting? { meetings.first { $0.id == id } }
 
+    /// Clears any notifications left over from when the reminder was a banner.
+    ///
+    /// The reminder is drawn on screen now. Scheduling both would mean two nudges for one
+    /// meeting, and the banner is the one that cannot be acted on once it has gone.
     func rescheduleReminders() async {
-        reminders.registerCategory()
-        guard remindsBeforeMeetings else {
-            reminders.cancelAll()
-            return
-        }
-        if await reminders.authorizationStatus() == .notDetermined {
-            await reminders.requestAuthorization()
-        }
-        await reminders.schedule(for: meetings, minutesBefore: reminderMinutesBefore)
+        reminders.cancelAll()
     }
 
     func connect() {

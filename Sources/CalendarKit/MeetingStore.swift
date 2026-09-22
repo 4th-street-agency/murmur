@@ -35,6 +35,20 @@ public struct Meeting: Sendable, Equatable, Identifiable {
     }
 }
 
+/// One of the calendars on this Mac, as something to switch on or off.
+public struct CalendarSource: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let title: String
+    /// The account it comes from, so two calendars called "Calendar" can be told apart.
+    public let account: String
+
+    public init(id: String, title: String, account: String) {
+        self.id = id
+        self.title = title
+        self.account = account
+    }
+}
+
 /// Reads meetings from the calendars already on this Mac.
 ///
 /// EventKit rather than a Google OAuth flow. The design spec originally called for
@@ -46,6 +60,12 @@ public actor MeetingStore {
     private let store = EKEventStore()
 
     public init() {}
+
+    /// Posted by EventKit when anything in the calendar database changes.
+    ///
+    /// Re-exported so the app can watch for it without importing EventKit, and so the
+    /// dependency on Apple's name lives in one place.
+    public nonisolated static let changed = Notification.Name.EKEventStoreChanged
 
     public enum Access: Sendable, Equatable {
         case granted
@@ -68,14 +88,48 @@ public actor MeetingStore {
         return granted ? .granted : .denied
     }
 
+    /// Every calendar this Mac can see, by account then name.
+    public func calendars() -> [CalendarSource] {
+        guard access == .granted else { return [] }
+        return store.calendars(for: .event)
+            .map {
+                CalendarSource(
+                    id: $0.calendarIdentifier,
+                    title: $0.title,
+                    account: $0.source?.title ?? "")
+            }
+            .sorted { left, right in
+                let byAccount = left.account.localizedCaseInsensitiveCompare(right.account)
+                if byAccount != .orderedSame { return byAccount == .orderedAscending }
+                return left.title.localizedCaseInsensitiveCompare(right.title) == .orderedAscending
+            }
+    }
+
     /// Meetings starting within the next `days`, soonest first.
     ///
     /// All-day events are dropped: they are birthdays and holidays, not things to take
     /// notes in.
-    public func upcoming(days: Int = 7, from now: Date = Date()) -> [Meeting] {
+    ///
+    /// `calendarIDs` nil means every calendar, which is what a user who has never opened
+    /// the setting expects. An empty set means none, which is a choice rather than an
+    /// oversight and is honoured as one.
+    public func upcoming(
+        days: Int = 7, from now: Date = Date(), calendarIDs: Set<String>? = nil
+    ) -> [Meeting] {
         guard access == .granted else { return [] }
         let end = Calendar.current.date(byAdding: .day, value: days, to: now) ?? now
-        let predicate = store.predicateForEvents(withStart: now, end: end, calendars: nil)
+
+        var chosen: [EKCalendar]?
+        if let calendarIDs {
+            guard !calendarIDs.isEmpty else { return [] }
+            chosen = store.calendars(for: .event)
+                .filter { calendarIDs.contains($0.calendarIdentifier) }
+            // Every chosen calendar has since been removed. Passing an empty array to
+            // EventKit means "all of them", which would turn a narrowed setting into the
+            // opposite of itself.
+            if chosen?.isEmpty == true { return [] }
+        }
+        let predicate = store.predicateForEvents(withStart: now, end: end, calendars: chosen)
         return store.events(matching: predicate)
             .filter { !$0.isAllDay }
             .sorted { $0.startDate < $1.startDate }

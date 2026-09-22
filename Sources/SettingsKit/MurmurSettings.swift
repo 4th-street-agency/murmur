@@ -22,6 +22,12 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
     /// throw, and an unreadable settings file falls back to defaults, which would quietly
     /// reset every preference the user had set. Read it through `folders`.
     public var noteFolders: [NoteFolder]?
+    /// Which calendars are worth reminding about, or nil for all of them.
+    ///
+    /// Optional for the same reason `noteFolders` is: the synthesised decoder demands
+    /// every non-optional key, and a settings file written before this existed has none.
+    /// Nil also carries meaning, "never chosen", which is different from choosing none.
+    public var meetingCalendarIDs: [String]?
     public var remindsBeforeMeetings: Bool
     public var reminderMinutesBefore: Int
     /// Start Murmur when the Mac starts. Reconciled with the system at every launch, so
@@ -37,6 +43,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         hasCompletedSetup: Bool = false,
         noteTemplates: [NoteTemplate] = NoteTemplate.defaults,
         noteFolders: [NoteFolder]? = nil,
+        meetingCalendarIDs: [String]? = nil,
         remindsBeforeMeetings: Bool = true,
         reminderMinutesBefore: Int = 5,
         launchesAtLogin: Bool = false
@@ -49,6 +56,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         self.hasCompletedSetup = hasCompletedSetup
         self.noteTemplates = noteTemplates
         self.noteFolders = noteFolders
+        self.meetingCalendarIDs = meetingCalendarIDs
         self.remindsBeforeMeetings = remindsBeforeMeetings
         self.reminderMinutesBefore = reminderMinutesBefore
         self.launchesAtLogin = launchesAtLogin
