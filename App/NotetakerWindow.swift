@@ -439,18 +439,31 @@ private struct NoteList: View {
     @Binding var openFolder: String?
     @State private var query = ""
     @State private var makingFolder = false
+    /// Which rows are ticked, by note identifier rather than by note. The list is reloaded
+    /// from disk whenever anything changes, so the values in it are replaced and only the
+    /// identifiers survive. See `NoteSelection`.
+    @State private var selection: Set<String> = []
+    @State private var selecting = false
+    @State private var confirmingDelete = false
 
     var body: some View {
         PaneCanvas {
             if let folder = openFolder {
                 folderHeader(folder)
             } else {
-                PaneHeader(title: "Notetaker") { newNoteMenu }
+                PaneHeader(title: "Notetaker") { headerActions }
             }
 
             // The record button lives inside the note, so leaving one mid recording used
             // to hide the only way to stop it. This is the way back.
             if model.isRecording { recordingBanner }
+
+            // Said here as well as inside a note. A delete refused because a recording is
+            // running is refused from this list, and until this was here the refusal went
+            // to a banner on a screen the user was not looking at.
+            if let problem = model.problem { problemBanner(problem) }
+
+            if selecting { selectionBar }
 
             SearchField(query: $query, placeholder: placeholder)
 
@@ -476,6 +489,122 @@ private struct NoteList: View {
                 openFolder = name
             }
         }
+        // Ticks refer to notes, and the notes change under them: one gets deleted, or the
+        // view steps into a folder that holds fewer. Pruning here keeps the count on the
+        // button equal to the number of notes it will actually delete.
+        .onChange(of: model.notes) { _, notes in
+            selection = NoteSelection.pruned(selection, to: notes)
+        }
+        .onChange(of: openFolder) { _, _ in stopSelecting() }
+        .onChange(of: selecting) { _, isSelecting in
+            if !isSelecting { selection.removeAll() }
+        }
+        .confirmationDialog(
+            chosen.count == 1
+                ? "Delete this note?"
+                : "Delete \(NoteSelection.noteCount(chosen.count))?",
+            isPresented: $confirmingDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                model.delete(chosen)
+                stopSelecting()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They move to a trash folder inside your vault, so you can get them back "
+                + "in Finder.")
+        }
+    }
+
+    /// The notes the ticks name, in the order the list has them.
+    private var chosen: [Note] { NoteSelection.notes(for: selection, in: visible) }
+
+    private func stopSelecting() {
+        selecting = false
+        selection.removeAll()
+    }
+
+    /// New note and Select, or the way out of selecting.
+    @ViewBuilder private var headerActions: some View {
+        if selecting {
+            Button("Done") { stopSelecting() }
+                .buttonStyle(PrimaryPill())
+                .keyboardShortcut(.escape, modifiers: [])
+                .fixedSize()
+        } else {
+            HStack(spacing: 8) {
+                if !visible.isEmpty {
+                    Button("Select") { selecting = true }
+                        .buttonStyle(.bordered)
+                        .help("Choose several notes to delete")
+                        .fixedSize()
+                }
+                newNoteMenu
+            }
+        }
+    }
+
+    /// How many are ticked, and what can be done with them.
+    private var selectionBar: some View {
+        HStack(spacing: 10) {
+            Text(selection.isEmpty
+                ? "Choose notes to delete"
+                : "\(NoteSelection.noteCount(selection.count)) selected")
+                .font(.system(size: 13, weight: .medium))
+
+            Button(NoteSelection.isEverything(selection, of: visible) ? "Deselect all" : "Select all") {
+                selection = NoteSelection.isEverything(selection, of: visible)
+                    ? []
+                    : Set(visible.map(\.id))
+            }
+            .buttonStyle(.link)
+            .font(.system(size: 12))
+            .disabled(visible.isEmpty)
+
+            Spacer(minLength: 8)
+
+            Button(role: .destructive) {
+                confirmingDelete = true
+            } label: {
+                Label("Delete", systemImage: "trash").font(.system(size: 12, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .disabled(selection.isEmpty)
+            .keyboardShortcut(.delete, modifiers: .command)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.rowRadius)
+                .fill(Color.accentColor.opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.rowRadius)
+                        .strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1)))
+    }
+
+    /// A failure, said once, and dismissible.
+    private func problemBanner(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12))
+            Text(text).font(.system(size: 12))
+            Spacer(minLength: 8)
+            Button {
+                model.problem = nil
+            } label: {
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.rowRadius)
+                .fill(Color.orange.opacity(0.12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.rowRadius)
+                        .strokeBorder(Color.orange.opacity(0.30), lineWidth: 1)))
     }
 
     /// Says a recording is running, and returns to the note it belongs to.
@@ -569,7 +698,7 @@ private struct NoteList: View {
             Text(folder)
                 .font(.system(size: 26, weight: .regular, design: .serif))
             Spacer()
-            newNoteMenu
+            headerActions
         }
     }
 
@@ -593,7 +722,16 @@ private struct NoteList: View {
                             NoteRow(
                                 note: note,
                                 showsFolder: openFolder == nil,
-                                open: { model.open(note) },
+                                isSelecting: selecting,
+                                isSelected: selection.contains(note.id),
+                                open: {
+                                    guard selecting else { return model.open(note) }
+                                    if selection.contains(note.id) {
+                                        selection.remove(note.id)
+                                    } else {
+                                        selection.insert(note.id)
+                                    }
+                                },
                                 delete: { model.delete([note]) })
                             if index < notes.count - 1 {
                                 Rectangle().fill(Theme.hairline).frame(height: 1)
@@ -982,15 +1120,19 @@ private struct NewFolderSheet: View {
 private struct NoteRow: View {
     let note: Note
     let showsFolder: Bool
+    /// Ticking rows rather than opening them. The row keeps its shape either way, so the
+    /// list does not rearrange itself when the mode changes under the pointer.
+    var isSelecting = false
+    var isSelected = false
     let open: () -> Void
     let delete: () -> Void
 
     var body: some View {
         Button(action: open) {
             HStack(spacing: 12) {
-                Image(systemName: note.transcript.isEmpty ? "doc.text" : "waveform")
+                Image(systemName: symbol)
                     .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isSelecting && isSelected ? Color.accentColor : .secondary)
                     .frame(width: 28, height: 28)
                     .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
                 VStack(alignment: .leading, spacing: 2) {
@@ -1013,24 +1155,32 @@ private struct NoteRow: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 13)
+            .background(isSelecting && isSelected ? Color.accentColor.opacity(0.10) : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         // A note with no file behind it has never been saved and has nothing to move, so
-        // it is not offered as something that can be picked up.
-        .modifier(DraggableNote(note: note))
+        // it is not offered as something that can be picked up. Nor is anything while rows
+        // are being ticked: a drag then would be aiming at a folder with a full hand.
+        .modifier(DraggableNote(note: isSelecting ? nil : note))
         .contextMenu {
             Button("Delete", systemImage: "trash", role: .destructive, action: delete)
         }
+    }
+
+    /// A tick while choosing, and what the note is otherwise.
+    private var symbol: String {
+        guard isSelecting else { return note.transcript.isEmpty ? "doc.text" : "waveform" }
+        return isSelected ? "checkmark.circle.fill" : "circle"
     }
 }
 
 /// Makes a row draggable when, and only when, the note exists on disk.
 private struct DraggableNote: ViewModifier {
-    let note: Note
+    let note: Note?
 
     func body(content: Content) -> some View {
-        if let reference = NoteReference(note) {
+        if let note, let reference = NoteReference(note) {
             content.draggable(reference) {
                 // What follows the cursor: the note's name, not a snapshot of the row,
                 // which at full width would cover the folders being aimed at.
