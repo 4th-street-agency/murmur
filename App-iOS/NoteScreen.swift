@@ -17,8 +17,11 @@ struct NoteScreen: View {
     @State private var tab: NoteTab = .thoughts
     @State private var newTag = ""
     @FocusState private var taggingFocused: Bool
-    /// What has been typed after a slash, or nil when no menu is showing.
-    @State private var slashQuery: String?
+    /// True while the note's keyboard is up, which is when the block bar belongs on
+    /// screen and the record button does not: the keyboard is over it anyway.
+    @State private var writing = false
+    /// What the caret's line is, so the bar can show which block it is in.
+    @State private var block = MarkdownBlock.all[0]
     @State private var editor = EditorHandle()
 
     var body: some View {
@@ -50,12 +53,8 @@ struct NoteScreen: View {
         // caret is a desktop idea: on a phone the caret is usually under the thumb and
         // half the screen is keyboard.
         .safeAreaInset(edge: .bottom) {
-            if let query = slashQuery {
-                SlashBar(query: query) { block in
-                    editor.insert?(block)
-                } dismiss: {
-                    editor.close?()
-                }
+            if writing, tab == .thoughts {
+                BlockBar(current: block) { editor.apply?($0) }
             } else {
                 recordBar
             }
@@ -154,10 +153,11 @@ struct NoteScreen: View {
     @ViewBuilder private var content: some View {
         switch tab {
         case .thoughts:
-            MarkdownEditor(text: $model.note.thoughts, slashQuery: $slashQuery, handle: editor)
+            MarkdownEditor(
+                text: $model.note.thoughts, isEditing: $writing, block: $block, handle: editor)
                 .overlay(alignment: .topLeading) {
                     if model.note.thoughts.isEmpty {
-                        Text("Type what matters. Type / for headings and lists.")
+                        Text("Type what matters. Headings and lists are above the keyboard.")
                             .foregroundStyle(.tertiary)
                             .padding(.top, 8)
                             .allowsHitTesting(false)

@@ -135,3 +135,154 @@ private func ink(
     #expect(leaked == 0, "\(leaked) pixels of the marker are still visible")
 }
 #endif
+
+// MARK: - Clicking a checkbox
+
+/// The same offscreen text view as `render`, kept whole so its decorations can be asked
+/// where they are rather than only drawn.
+@MainActor
+private func editor(_ text: String, width: CGFloat = 320, height: CGFloat = 120)
+    -> MarkdownDecorationView
+{
+    let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+    textView.isRichText = false
+    textView.textContainerInset = NSSize(width: 0, height: 6)
+    textView.textContainer?.lineFragmentPadding = 0
+    textView.string = text
+    MarkdownStyler.apply(to: textView.textStorage!, baseFont: .systemFont(ofSize: 14))
+
+    let decorations = MarkdownDecorationView(frame: textView.bounds)
+    decorations.textView = textView
+    decorations.decorations = MarkdownStyler.decorations(in: text)
+    textView.addSubview(decorations)
+    textView.layoutManager?.ensureLayout(for: textView.textContainer!)
+    return decorations
+}
+
+/// The middle of the box drawn for the nth checkbox.
+@MainActor
+private func centreOfBox(_ view: MarkdownDecorationView, _ index: Int) -> NSPoint {
+    let boxes = view.decorations.compactMap { decoration -> NSRange? in
+        if case let .checkbox(range, _) = decoration { return range }
+        return nil
+    }
+    let area = view.rect(of: boxes[index])!
+    let box = MarkdownDecorationView.boxRect(over: area)
+    return NSPoint(x: box.midX, y: box.midY)
+}
+
+@MainActor
+@Test func clickingTheBoxFindsTheLineItBelongsTo() {
+    let view = editor("- [ ] one\n- [ ] two")
+    #expect(view.box(at: centreOfBox(view, 0)) == 0)
+    #expect(view.box(at: centreOfBox(view, 1)) == 10)
+}
+
+@MainActor
+@Test func clickingTheWordsIsNotClickingTheBox() {
+    // Otherwise putting the caret in a to-do would tick it.
+    let view = editor("- [ ] a task")
+    #expect(view.box(at: NSPoint(x: 120, y: 12)) == nil)
+}
+
+@MainActor
+@Test func clickingAnotherLineEntirelyFindsNoBox() {
+    let view = editor("- [ ] a task\nplain words")
+    let below = centreOfBox(view, 0).y + 40
+    #expect(view.box(at: NSPoint(x: 6, y: below)) == nil)
+}
+
+@MainActor
+@Test func theBoxThatIsClickedIsTheBoxThatIsDrawn() {
+    // The hit test and the drawing share one rectangle. If they ever stop sharing it, a
+    // click lands beside a box that looks like it is under the cursor.
+    let view = editor("- [ ] a task")
+    let centre = centreOfBox(view, 0)
+    #expect(view.box(at: centre) == 0)
+    // Well outside the target, including its margin.
+    #expect(view.box(at: NSPoint(x: centre.x + 40, y: centre.y)) == nil)
+}
+
+@MainActor
+@Test func aTickedBoxIsClickableTooSoItCanBeUnticked() {
+    let view = editor("- [x] done")
+    #expect(view.box(at: centreOfBox(view, 0)) == 0)
+}
+
+@MainActor
+@Test func whatAClickReturnsIsWhatTheEditWants() {
+    // The hit test answers with a character offset, and the edit takes one. A mismatch
+    // here would tick a different line than the one under the cursor.
+    let text = "- [ ] one\n- [ ] two"
+    let view = editor(text)
+    let location = try! #require(view.box(at: centreOfBox(view, 1)))
+    let edit = try! #require(MarkdownEditing.toggledBox(in: text, at: location))
+    let result = (text as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+    #expect(result == "- [ ] one\n- [x] two")
+}
+
+// MARK: - Keeping up with edits
+
+/// Draws the text view a decoration overlay belongs to, exactly as the screen would.
+@MainActor
+private func snapshot(_ view: MarkdownDecorationView) -> NSBitmapImageRep {
+    let textView = view.textView!
+    textView.drawsBackground = true
+    textView.backgroundColor = .white
+    let bitmap = textView.bitmapImageRepForCachingDisplay(in: textView.bounds)!
+    textView.cacheDisplay(in: textView.bounds, to: bitmap)
+    return bitmap
+}
+
+@MainActor
+@Test func decorationsFollowTheTextAfterAnEdit() {
+    // Layout is lazy. Drawing straight after an edit used to measure the text as it was,
+    // which put every checkbox and rule a line away from the marker it covers. Nothing
+    // here calls `ensureLayout`, on purpose: the drawing has to do it.
+    let view = editor("- [ ] one")
+    let storage = view.textView!.textStorage!
+
+    let firstLine = ink(in: snapshot(view), width: 320, x: 0...14, y: 0...20)
+    #expect(firstLine > 0, "the box was not on the first line to begin with")
+
+    // A line pushed in above it, which is what applying a block to another line does.
+    storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "a heading\n")
+    MarkdownStyler.apply(to: storage, baseFont: .systemFont(ofSize: 14))
+    view.decorations = MarkdownStyler.decorations(in: storage.string)
+
+    let after = snapshot(view)
+    #expect(ink(in: after, width: 320, x: 0...14, y: 24...48) > 0,
+            "the box did not move down to the line its marker is now on")
+}
+
+@MainActor
+@Test func aRuleFollowsTheTextAfterAnEditToo() {
+    let view = editor("---")
+    let storage = view.textView!.textStorage!
+    storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "a heading\n")
+    MarkdownStyler.apply(to: storage, baseFont: .systemFont(ofSize: 14))
+    view.decorations = MarkdownStyler.decorations(in: storage.string)
+
+    let after = snapshot(view)
+    // Wide ink on the second line, and none across the first, where the heading is.
+    #expect(ink(in: after, width: 320, x: 200...300, y: 24...48) > 0)
+    #expect(ink(in: after, width: 320, x: 200...300, y: 0...20) == 0)
+}
+
+@MainActor
+@Test func clickingAboxAsksForThatBoxToBeToggled() {
+    let view = editor("- [ ] one\n- [ ] two")
+    var asked: [Int] = []
+    view.toggle = { asked.append($0) }
+    view.click(at: centreOfBox(view, 1))
+    #expect(asked == [10])
+}
+
+@MainActor
+@Test func clickingBesideABoxAsksForNothing() {
+    let view = editor("- [ ] one")
+    var asked: [Int] = []
+    view.toggle = { asked.append($0) }
+    view.click(at: NSPoint(x: 200, y: centreOfBox(view, 0).y))
+    #expect(asked.isEmpty)
+}

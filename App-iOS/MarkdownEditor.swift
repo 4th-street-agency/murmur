@@ -2,16 +2,23 @@ import MarkdownKit
 import SwiftUI
 import UIKit
 
-/// The note's text, styled as it is typed, with a slash menu for block types.
+/// The note's text, styled as it is typed, with a formatting bar above the keyboard.
 ///
-/// The same idea as the Mac's editor and the same rules, from `MarkdownKit`: the file
-/// stays plain Markdown and the styling is applied in place, so a heading looks like one
-/// and the `##` that makes it one is still there for Obsidian to read.
+/// The same rules as the Mac's editor, from `MarkdownKit`: the file stays plain Markdown
+/// and the styling is applied in place, so a heading looks like one and the `##` that
+/// makes it one is still there for Obsidian to read.
+///
+/// The Mac opens its block menu with a slash. The phone does not, and should not: typing
+/// `/` on an iPhone means leaving the letters for the number keyboard, which is a worse
+/// gesture than the row of buttons the keyboard already has room for. So the blocks are
+/// always on screen while the keyboard is, the way Notes does it.
 struct MarkdownEditor: UIViewRepresentable {
     @Binding var text: String
-    /// What has been typed after a slash, or nil when no menu is open.
-    @Binding var slashQuery: String?
-    /// Handed the coordinator's actions, so the menu above the keyboard can drive it.
+    /// True while the keyboard is up for this editor, so the screen knows to show the bar.
+    @Binding var isEditing: Bool
+    /// What the caret's line is right now, so the bar can show which one it is.
+    @Binding var block: MarkdownBlock
+    /// Handed the coordinator's actions, so the bar can drive it.
     var handle: EditorHandle?
     var font: UIFont = .systemFont(ofSize: 17)
 
@@ -31,9 +38,11 @@ struct MarkdownEditor: UIViewRepresentable {
         view.smartDashesType = .no
         view.autocorrectionType = .default
         view.text = text
+        view.decorationView.toggle = { [weak coordinator = context.coordinator] in
+            coordinator?.toggleBox(at: $0)
+        }
         context.coordinator.textView = view
-        handle?.insert = { [weak coordinator = context.coordinator] in coordinator?.insert($0) }
-        handle?.close = { [weak coordinator = context.coordinator] in coordinator?.close() }
+        handle?.apply = { [weak coordinator = context.coordinator] in coordinator?.apply($0) }
         context.coordinator.restyle()
         return view
     }
@@ -44,9 +53,14 @@ struct MarkdownEditor: UIViewRepresentable {
         // every keystroke as SwiftUI pushed the text back down.
         if view.text != text {
             let selection = view.selectedRange
+            // Flagged, because assigning the text fires the selection delegate, and
+            // writing SwiftUI state from inside a SwiftUI update is the warning that
+            // turns into a missed redraw.
+            context.coordinator.isPushingText = true
             view.text = text
             view.selectedRange = NSRange(
                 location: min(selection.location, (text as NSString).length), length: 0)
+            context.coordinator.isPushingText = false
             context.coordinator.restyle()
         }
     }
@@ -55,20 +69,29 @@ struct MarkdownEditor: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: MarkdownEditor
         weak var textView: DecoratedTextView?
-        /// Where the slash sits while its menu is open.
-        private(set) var slashLocation: Int?
+        /// True while `updateUIView` is assigning the text, so the delegate callbacks it
+        /// sets off do not write back into the state that caused them.
+        var isPushingText = false
 
         init(_ parent: MarkdownEditor) { self.parent = parent }
+
+        func textViewDidBeginEditing(_ view: UITextView) {
+            parent.isEditing = true
+            reportBlock()
+        }
+
+        func textViewDidEndEditing(_ view: UITextView) {
+            parent.isEditing = false
+        }
 
         func textViewDidChange(_ view: UITextView) {
             parent.text = view.text
             restyle()
-            if slashLocation != nil { updateQuery() } else { offerBlocksIfSlashTyped() }
+            reportBlock()
         }
 
         func textViewDidChangeSelection(_ view: UITextView) {
-            guard let slash = slashLocation else { return }
-            if view.selectedRange.location <= slash { close() }
+            reportBlock()
         }
 
         func restyle() {
@@ -80,42 +103,38 @@ struct MarkdownEditor: UIViewRepresentable {
             view.setNeedsLayout()
         }
 
-        private func offerBlocksIfSlashTyped() {
-            guard let view = textView else { return }
-            let caret = view.selectedRange.location
-            guard MarkdownSyntax.opensBlockMenu(in: view.text, caret: caret) else { return }
-            slashLocation = caret - 1
-            parent.slashQuery = ""
-        }
-
-        /// What has been typed since the slash. A space ends it, the same as on the Mac.
-        private func updateQuery() {
-            guard let view = textView, let slash = slashLocation else { return }
+        /// Tells the bar what the caret is sitting in.
+        private func reportBlock() {
+            guard !isPushingText, let view = textView else { return }
             let text = view.text as NSString
-            let start = slash + 1
-            let caret = view.selectedRange.location
-            guard caret >= start, caret <= text.length else { close(); return }
-            let query = text.substring(with: NSRange(location: start, length: caret - start))
-            guard !query.contains(" "), !query.contains("\n") else { close(); return }
-            parent.slashQuery = query
+            let caret = min(view.selectedRange.location, text.length)
+            let line = text.substring(with: text.lineRange(for: NSRange(location: caret, length: 0)))
+            let found = MarkdownBlock.current(of: line.hasSuffix("\n") ? String(line.dropLast()) : line)
+            if found != parent.block { parent.block = found }
         }
 
-        func close() {
-            slashLocation = nil
-            parent.slashQuery = nil
+        /// Makes the caret's line into the block that was tapped.
+        func apply(_ block: MarkdownBlock) {
+            guard let view = textView else { return }
+            guard let edit = MarkdownEditing.applying(
+                block, to: view.text, caret: view.selectedRange.location) else { return }
+            view.textStorage.replaceCharacters(in: edit.range, with: edit.replacement)
+            view.selectedRange = NSRange(location: edit.caret, length: 0)
+            parent.text = view.text
+            restyle()
+            reportBlock()
         }
 
-        /// Replaces the slash and the query with the block's Markdown.
-        func insert(_ block: MarkdownBlock) {
-            guard let view = textView, let slash = slashLocation else { return }
-            let caret = view.selectedRange.location
-            close()
-            guard let edit = MarkdownEditing.replacement(
-                for: block, slashAt: slash, caret: caret, length: (view.text as NSString).length)
-            else { return }
-            view.textStorage.replaceCharacters(in: edit.range, with: edit.text)
-            view.selectedRange = NSRange(
-                location: edit.range.location + (edit.text as NSString).length, length: 0)
+        /// Ticks or unticks the box that was tapped.
+        ///
+        /// Through the text storage rather than by rewriting the whole string, so undo
+        /// still has one character to put back and the caret does not move.
+        func toggleBox(at location: Int) {
+            guard let view = textView else { return }
+            guard let edit = MarkdownEditing.toggledBox(in: view.text, at: location) else { return }
+            let selection = view.selectedRange
+            view.textStorage.replaceCharacters(in: edit.range, with: edit.replacement)
+            view.selectedRange = selection
             parent.text = view.text
             restyle()
         }
@@ -124,63 +143,52 @@ struct MarkdownEditor: UIViewRepresentable {
 
 /// Lets the screen reach the editor's coordinator.
 ///
-/// A box rather than a binding, because the actions belong to a UIKit object the SwiftUI
+/// A box rather than a binding, because the action belongs to a UIKit object the SwiftUI
 /// view does not own and must not copy.
 @MainActor
 final class EditorHandle {
-    var insert: ((MarkdownBlock) -> Void)?
-    var close: (() -> Void)?
+    var apply: ((MarkdownBlock) -> Void)?
 }
 
-/// The block menu on a phone: a row above the keyboard.
-struct SlashBar: View {
-    let query: String
+/// The block types, in a row above the keyboard.
+///
+/// Every option, always, scrolling sideways. There is no trigger to discover and nothing
+/// to type first: the one the caret is already in is the one lit up, and tapping another
+/// changes the line to it.
+struct BlockBar: View {
+    let current: MarkdownBlock
     let pick: (MarkdownBlock) -> Void
-    let dismiss: () -> Void
-
-    private var blocks: [MarkdownBlock] { MarkdownBlock.matching(query) }
 
     var body: some View {
         VStack(spacing: 0) {
             Divider()
-            if blocks.isEmpty {
-                Text("No matches")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(blocks) { block in
-                            Button {
-                                pick(block)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: block.symbol).font(.system(size: 12))
-                                    Text(block.name).font(.subheadline)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Capsule().fill(Color(.secondarySystemBackground)))
-                            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(MarkdownBlock.all) { block in
+                        Button { pick(block) } label: { chip(block) }
                             .buttonStyle(.plain)
-                        }
-                        Button(action: dismiss) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 12, weight: .semibold))
-                                .padding(10)
-                                .background(Circle().fill(Color(.secondarySystemBackground)))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
             }
         }
-        .background(Color(.systemBackground))
+        .background(.bar)
+    }
+
+    private func chip(_ block: MarkdownBlock) -> some View {
+        let isCurrent = block == current
+        return HStack(spacing: 5) {
+            Image(systemName: block.symbol).font(.system(size: 12))
+            Text(block.short).font(.subheadline.weight(isCurrent ? .semibold : .regular))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+        .background(
+            Capsule().fill(
+                isCurrent
+                    ? Color.accentColor.opacity(0.15)
+                    : Color(.secondarySystemBackground)))
     }
 }

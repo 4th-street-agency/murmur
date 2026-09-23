@@ -50,6 +50,9 @@ struct MarkdownEditor: NSViewRepresentable {
         let decorations = MarkdownDecorationView(frame: textView.bounds)
         decorations.textView = textView
         decorations.autoresizingMask = [.width, .height]
+        decorations.toggle = { [weak coordinator = context.coordinator] in
+            coordinator?.toggleBox(at: $0)
+        }
         textView.addSubview(decorations)
 
         context.coordinator.textView = textView
@@ -139,6 +142,23 @@ struct MarkdownEditor: NSViewRepresentable {
             // In step with the styling, always. These two disagreeing is the one failure
             // that reads as lost text: a hidden marker with nothing drawn over it.
             decorations?.decorations = MarkdownStyler.decorations(in: storage.string)
+        }
+
+        /// Ticks or unticks the box that was clicked.
+        ///
+        /// Through the text storage rather than by rewriting the whole string, so undo
+        /// still has one character to put back and the caret does not move.
+        func toggleBox(at location: Int) {
+            guard let textView, let storage = textView.textStorage else { return }
+            guard let edit = MarkdownEditing.toggledBox(in: textView.string, at: location) else {
+                Log.failure("todo.toggle.missed", ["location": "\(location)"])
+                return
+            }
+            let selection = textView.selectedRange()
+            storage.replaceCharacters(in: edit.range, with: edit.replacement)
+            textView.setSelectedRange(selection)
+            parent.text = textView.string
+            restyle()
         }
 
         // MARK: - The slash menu

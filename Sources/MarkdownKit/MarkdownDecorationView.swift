@@ -38,10 +38,48 @@ public final class MarkdownDecorationView: NSView {
     /// Matching the text view, so a glyph rectangle can be used as it comes back.
     override public var isFlipped: Bool { true }
 
-    /// Nothing here is clickable. The text underneath is.
-    override public func hitTest(_ point: NSPoint) -> NSView? { nil }
+    /// Called with the character offset of the box that was clicked.
+    public var toggle: ((Int) -> Void)?
+
+    /// Only a checkbox takes a click. Everywhere else the answer is nil, so the click
+    /// reaches the text underneath and puts the caret where it was aimed.
+    override public func hitTest(_ point: NSPoint) -> NSView? {
+        box(at: convert(point, from: superview)) == nil ? nil : self
+    }
+
+    override public func mouseDown(with event: NSEvent) {
+        click(at: convert(event.locationInWindow, from: nil))
+    }
+
+    /// Split out from `mouseDown` so a test can click without a window to put a mouse
+    /// event into. The wiring from a click to an edit is the part worth checking.
+    func click(at point: NSPoint) {
+        guard let location = box(at: point) else { return }
+        toggle?(location)
+    }
+
+    /// The character offset of the checkbox drawn under a point, or nil.
+    // Internal rather than private so a test can aim at it without a window.
+    func box(at point: NSPoint) -> Int? {
+        for case let .checkbox(range, _) in decorations {
+            guard let area = rect(of: range) else { continue }
+            // A little wider than it is drawn. A 14 point square is a small target, and
+            // missing it puts the caret in the middle of a marker rather than doing
+            // nothing, which reads as the tick being broken.
+            if Self.boxRect(over: area).insetBy(dx: -4, dy: -4).contains(point) {
+                return range.location
+            }
+        }
+        return nil
+    }
 
     override public func draw(_ dirtyRect: NSRect) {
+        // Before anything is measured. Layout is lazy, so straight after an edit the
+        // glyph rectangles still describe the text as it was, and a checkbox drawn from
+        // them lands on the line above where its marker now is.
+        if let textView, let container = textView.textContainer {
+            textView.layoutManager?.ensureLayout(for: container)
+        }
         for decoration in decorations {
             switch decoration {
             case let .checkbox(range, isDone):
@@ -59,7 +97,7 @@ public final class MarkdownDecorationView: NSView {
     /// Nil when the run has no box, which happens while the layout manager is still
     /// catching up with an edit. Drawing at the origin instead would put a checkbox in
     /// the corner of the note, so it draws nothing and the next pass gets it right.
-    private func rect(of range: NSRange) -> NSRect? {
+    func rect(of range: NSRange) -> NSRect? {
         guard let textView,
               let layout = textView.layoutManager,
               let container = textView.textContainer
@@ -72,10 +110,19 @@ public final class MarkdownDecorationView: NSView {
         return box
     }
 
-    private func drawCheckbox(over area: NSRect, isDone: Bool) {
+    /// Where the box is drawn inside the space its marker left.
+    ///
+    /// One place, used by the drawing and by the hit test both. Two copies of this sum
+    /// drifting apart is a checkbox that ticks when you click just beside it.
+    static func boxRect(over area: NSRect) -> NSRect {
         let side = min(14, max(10, area.height - 3))
-        let box = NSRect(
+        return NSRect(
             x: area.minX, y: (area.midY - side / 2).rounded(), width: side, height: side)
+    }
+
+    private func drawCheckbox(over area: NSRect, isDone: Bool) {
+        let box = Self.boxRect(over: area)
+        let side = box.width
         let outline = NSBezierPath(
             roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 3.5, yRadius: 3.5)
 
@@ -136,8 +183,34 @@ public final class MarkdownDecorationView: UIView {
         super.init(frame: frame)
         backgroundColor = .clear
         isOpaque = false
-        // Nothing here is tappable. The text underneath is.
-        isUserInteractionEnabled = false
+        addGestureRecognizer(
+            UITapGestureRecognizer(target: self, action: #selector(tapped)))
+    }
+
+    /// Called with the character offset of the box that was tapped.
+    public var toggle: ((Int) -> Void)?
+
+    /// Only a checkbox takes a tap. Everywhere else this view is not there as far as
+    /// touches are concerned, so the tap reaches the text and moves the caret.
+    override public func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        box(at: point) != nil
+    }
+
+    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        guard let location = box(at: gesture.location(in: self)) else { return }
+        toggle?(location)
+    }
+
+    /// The character offset of the checkbox drawn under a point, or nil.
+    private func box(at point: CGPoint) -> Int? {
+        for case let .checkbox(range, _) in decorations {
+            guard let area = self.area(of: range) else { continue }
+            // A finger is wider than a 14 point square, so the target is too.
+            if Self.boxRect(over: area).insetBy(dx: -8, dy: -8).contains(point) {
+                return range.location
+            }
+        }
+        return nil
     }
 
     @available(*, unavailable)
@@ -145,6 +218,12 @@ public final class MarkdownDecorationView: UIView {
 
     override public func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
+        // Before anything is measured. Layout is lazy, so straight after an edit the
+        // glyph rectangles still describe the text as it was, and a checkbox drawn from
+        // them lands on the line above where its marker now is.
+        if let textView {
+            textView.layoutManager.ensureLayout(for: textView.textContainer)
+        }
         for decoration in decorations {
             switch decoration {
             case let .checkbox(range, isDone):
@@ -173,10 +252,19 @@ public final class MarkdownDecorationView: UIView {
         return box
     }
 
-    private func drawCheckbox(over area: CGRect, isDone: Bool, in context: CGContext) {
+    /// Where the box is drawn inside the space its marker left.
+    ///
+    /// One place, used by the drawing and by the hit test both. Two copies of this sum
+    /// drifting apart is a checkbox that ticks when you tap just beside it.
+    static func boxRect(over area: CGRect) -> CGRect {
         let side = min(18, max(13, area.height - 4))
-        let box = CGRect(
+        return CGRect(
             x: area.minX, y: (area.midY - side / 2).rounded(), width: side, height: side)
+    }
+
+    private func drawCheckbox(over area: CGRect, isDone: Bool, in context: CGContext) {
+        let box = Self.boxRect(over: area)
+        let side = box.width
         let outline = UIBezierPath(
             roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4)
 
@@ -237,6 +325,7 @@ public final class DecoratedTextView: UITextView {
         let content = used.maxY + textContainerInset.top + textContainerInset.bottom
         decorationView.frame = CGRect(
             x: 0, y: 0, width: bounds.width, height: max(content, bounds.height))
+        decorationView.setNeedsDisplay()
     }
 }
 

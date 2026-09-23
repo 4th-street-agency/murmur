@@ -136,8 +136,92 @@ public enum MarkdownStyler {
     }
 }
 
-/// What picking a block from the slash menu does to the text.
+/// One change to the note: what to replace, what to put there, and where the caret lands.
+public struct MarkdownEdit: Sendable, Equatable {
+    public let range: NSRange
+    public let replacement: String
+    /// Where the caret should be afterwards, in the text as it will be.
+    ///
+    /// Carried with the edit rather than worked out by the caller, because every caller
+    /// would work it out the same way and one of them would get it wrong. A heading
+    /// applied to a line the caret is in the middle of has to keep the caret next to the
+    /// same word, not send it to the end of the line.
+    public let caret: Int
+
+    public init(range: NSRange, replacement: String, caret: Int) {
+        self.range = range
+        self.replacement = replacement
+        self.caret = caret
+    }
+}
+
+/// What picking a block does to the text.
 public enum MarkdownEditing {
+    /// Applying a block to the line the caret is on.
+    ///
+    /// Swaps whatever prefix the line already has for this one, so picking Heading 2 on a
+    /// bulleted line gives a heading rather than a bulleted heading, and picking Text
+    /// gives the words back with nothing in front of them.
+    ///
+    /// A divider and a code fence are not prefixes, so they are inserted after the line
+    /// instead of replacing what starts it.
+    public static func applying(_ block: MarkdownBlock, to text: String, caret: Int)
+        -> MarkdownEdit?
+    {
+        let text = text as NSString
+        guard caret >= 0, caret <= text.length else { return nil }
+        let lineWithBreak = text.lineRange(for: NSRange(location: caret, length: 0))
+        let line = text.substring(with: lineWithBreak)
+        let content = line.hasSuffix("\n") ? String(line.dropLast()) : line
+        let contentLength = (content as NSString).length
+
+        guard block.isLinePrefix else {
+            // On its own line, under the one being written. An empty line takes it
+            // directly; anything else gets a newline first so the rule is not swallowed
+            // into the sentence above it.
+            let at = lineWithBreak.location + contentLength
+            let replacement = content.isEmpty ? block.prefix : "\n" + block.prefix
+            return MarkdownEdit(
+                range: NSRange(location: at, length: 0),
+                replacement: replacement,
+                caret: at + (replacement as NSString).length)
+        }
+
+        let existing = MarkdownBlock.current(of: content).prefix
+        let existingLength = (existing as NSString).length
+        let wantedLength = (block.prefix as NSString).length
+        // The caret keeps its place among the words, so applying a heading to a line
+        // being typed does not throw the cursor to the front of it.
+        let offset = max(caret - lineWithBreak.location, existingLength) - existingLength
+        return MarkdownEdit(
+            range: NSRange(location: lineWithBreak.location, length: existingLength),
+            replacement: block.prefix,
+            caret: lineWithBreak.location + wantedLength + offset)
+    }
+
+    /// Ticking or unticking the box on the line at `location`.
+    ///
+    /// Nil when that line has no box, so a tap that lands nowhere changes nothing rather
+    /// than rewriting a character at a guess.
+    public static func toggledBox(in text: String, at location: Int) -> MarkdownEdit? {
+        let text = text as NSString
+        guard location >= 0, location <= text.length else { return nil }
+        let lineWithBreak = text.lineRange(for: NSRange(location: location, length: 0))
+        let line = text.substring(with: lineWithBreak)
+        let content = line.hasSuffix("\n") ? String(line.dropLast()) : line
+        guard let todo = MarkdownSyntax.todo(of: content) else { return nil }
+
+        // The character between the brackets: past the bullet and its space, past the
+        // opening bracket.
+        let box = lineWithBreak.location + (todo.marker as NSString).length - 2
+        return MarkdownEdit(
+            range: NSRange(location: box, length: 1),
+            replacement: todo.isDone ? " " : "x",
+            // Left where it was. A tick is not a typing gesture and should not move the
+            // caret into the line that was tapped.
+            caret: location)
+    }
+
     /// The range to replace and what to put there, or nil when the numbers disagree.
     ///
     /// Everything from the slash to the caret goes, which is the slash and whatever was
