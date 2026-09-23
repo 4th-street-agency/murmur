@@ -1,4 +1,5 @@
 import AppKit
+import MurmurCore
 import MurmurUI
 import SwiftUI
 
@@ -19,6 +20,11 @@ struct MarkdownEditor: NSViewRepresentable {
         guard let textView = scroll.documentView as? NSTextView else { return scroll }
 
         textView.delegate = context.coordinator
+        // Spelled out rather than assumed. `scrollableTextView()` returns something
+        // editable today, and a text view that silently will not take a keystroke is the
+        // hardest kind of broken to see: it looks exactly like an empty note.
+        textView.isEditable = true
+        textView.isSelectable = true
         textView.isRichText = false
         textView.allowsUndo = true
         textView.font = font
@@ -33,6 +39,10 @@ struct MarkdownEditor: NSViewRepresentable {
 
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
+        // An NSScrollView has no intrinsic size worth having, so inside a SwiftUI stack
+        // it can be laid out with no height at all: visible, and impossible to click into.
+        scroll.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
 
         context.coordinator.textView = textView
         context.coordinator.restyle()
@@ -57,6 +67,7 @@ struct MarkdownEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: MarkdownEditor
         weak var textView: NSTextView?
+        private lazy var menu = SlashMenu { [weak self] block in self?.insert(block) }
 
         init(_ parent: MarkdownEditor) { self.parent = parent }
 
@@ -64,7 +75,45 @@ struct MarkdownEditor: NSViewRepresentable {
             guard let textView else { return }
             parent.text = textView.string
             restyle()
-            offerBlocksIfSlashTyped()
+            if menu.isShowing { updateMenuQuery() } else { offerBlocksIfSlashTyped() }
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            // Clicking or arrowing away from the slash ends the menu, the same as it
+            // would in any editor that has one.
+            guard menu.isShowing, let textView else { return }
+            if textView.selectedRange().location <= menu.slashRange.location { menu.hide() }
+        }
+
+        /// Arrow keys, Return and Escape belong to the menu while it is open.
+        ///
+        /// Handled here rather than by giving the panel focus. The panel is
+        /// non-activating on purpose: the caret has to stay in the note so typing keeps
+        /// filtering, which means the text view receives the keys and passes them on.
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard menu.isShowing else { return false }
+            switch selector {
+            case #selector(NSResponder.moveUp(_:)):
+                menu.moveSelection(by: -1)
+                return true
+            case #selector(NSResponder.moveDown(_:)):
+                menu.moveSelection(by: 1)
+                return true
+            case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)):
+                // Only when there is something to commit, or Return in a menu showing no
+                // matches would swallow the newline and appear to do nothing.
+                guard menu.selected != nil else {
+                    menu.hide()
+                    return false
+                }
+                menu.commitSelection()
+                return true
+            case #selector(NSResponder.cancelOperation(_:)):
+                menu.hide()
+                return true
+            default:
+                return false
+            }
         }
 
         // MARK: - Styling
@@ -150,61 +199,75 @@ struct MarkdownEditor: NSViewRepresentable {
         /// open a menu mid-word.
         private func offerBlocksIfSlashTyped() {
             guard let textView else { return }
-            guard MarkdownSyntax.opensBlockMenu(in: textView.string,
-                                                caret: textView.selectedRange().location)
-            else { return }
-            showBlockMenu(
-                replacing: NSRange(location: textView.selectedRange().location - 1, length: 1))
+            let caret = textView.selectedRange().location
+            guard MarkdownSyntax.opensBlockMenu(in: textView.string, caret: caret) else {
+                Log.event("slash.declined", ["caret": "\(caret)"])
+                return
+            }
+            let slash = NSRange(location: caret - 1, length: 1)
+            let anchor = screenPoint(of: slash)
+            Log.event("slash.open", ["caret": "\(caret)", "x": "\(Int(anchor.x))", "y": "\(Int(anchor.y))"])
+            menu.show(at: anchor, replacing: slash)
         }
 
-        private func showBlockMenu(replacing slash: NSRange) {
+        /// What has been typed since the slash, which is the query.
+        ///
+        /// A space ends it. Someone who typed "/ " wanted a slash and a space, not a menu,
+        /// and leaving it open would eat their next Return.
+        private func updateMenuQuery() {
             guard let textView else { return }
-            let menu = NSMenu()
-            menu.autoenablesItems = false
-            for block in MarkdownBlock.all {
-                let item = NSMenuItem(
-                    title: block.name, action: #selector(pickBlock(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = Picked(block: block, slash: slash)
-                item.image = NSImage(
-                    systemSymbolName: block.symbol, accessibilityDescription: nil)
-                menu.addItem(item)
-            }
+            let text = textView.string as NSString
+            let start = menu.slashRange.location + 1
+            let caret = textView.selectedRange().location
+            guard caret >= start, caret <= text.length else { menu.hide(); return }
 
-            // Anchored at the caret, so the menu appears where the text is being written.
-            var point = NSPoint(x: 0, y: 0)
-            if let layout = textView.layoutManager, let container = textView.textContainer {
-                let glyph = layout.glyphRange(
-                    forCharacterRange: slash, actualCharacterRange: nil)
-                var rect = layout.boundingRect(forGlyphRange: glyph, in: container)
-                rect.origin.x += textView.textContainerOrigin.x
-                rect.origin.y += textView.textContainerOrigin.y
-                point = NSPoint(x: rect.minX, y: rect.maxY + 4)
-            }
-            menu.popUp(positioning: nil, at: point, in: textView)
+            let query = text.substring(with: NSRange(location: start, length: caret - start))
+            guard !query.contains(" "), !query.contains("\n") else { menu.hide(); return }
+            menu.update(query: query)
         }
 
-        @objc private func pickBlock(_ sender: NSMenuItem) {
-            guard let picked = sender.representedObject as? Picked,
-                  let textView, let storage = textView.textStorage
-            else { return }
+        /// The bottom-left of a character, in screen coordinates.
+        ///
+        /// Measured on the slash rather than on the caret. A caret is a zero-length
+        /// selection, which has no glyph to bound, so the rectangle came back empty and
+        /// the panel was positioned at the origin: off screen, and so invisible about
+        /// two times in three. The slash is a real character and always has a box.
+        private func screenPoint(of range: NSRange) -> NSPoint {
+            guard let textView,
+                  let layout = textView.layoutManager,
+                  let container = textView.textContainer,
+                  let window = textView.window
+            else { return .zero }
+            let glyph = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var rect = layout.boundingRect(forGlyphRange: glyph, in: container)
+            rect.origin.x += textView.textContainerOrigin.x
+            rect.origin.y += textView.textContainerOrigin.y
 
-            // Replaces the "/" itself, so choosing a block never leaves the trigger behind.
-            let replacement = picked.block.prefix
-            storage.replaceCharacters(in: picked.slash, with: replacement)
+            // A last resort rather than a silent zero: better in the wrong corner of the
+            // right window than in the corner of the screen.
+            if rect.isEmpty { rect = NSRect(origin: textView.textContainerOrigin, size: .zero) }
+
+            let inWindow = textView.convert(rect, to: nil)
+            return window.convertPoint(toScreen: NSPoint(x: inWindow.minX, y: inWindow.minY))
+        }
+
+        /// Replaces the slash and everything typed after it with the block's Markdown.
+        private func insert(_ block: MarkdownBlock) {
+            guard let textView, let storage = textView.textStorage else { return }
+            let caret = textView.selectedRange().location
+            let start = menu.slashRange.location
+            let length = max(caret - start, 0)
+            guard start + length <= (textView.string as NSString).length else {
+                menu.hide()
+                return
+            }
+            menu.hide()
+            storage.replaceCharacters(
+                in: NSRange(location: start, length: length), with: block.prefix)
             textView.setSelectedRange(
-                NSRange(location: picked.slash.location + (replacement as NSString).length, length: 0))
+                NSRange(location: start + (block.prefix as NSString).length, length: 0))
             parent.text = textView.string
             restyle()
-        }
-
-        private final class Picked: NSObject {
-            let block: MarkdownBlock
-            let slash: NSRange
-            init(block: MarkdownBlock, slash: NSRange) {
-                self.block = block
-                self.slash = slash
-            }
         }
     }
 }

@@ -88,3 +88,46 @@ import Testing
     #expect(MarkdownBlock.all.first?.name == "Text")
     #expect(MarkdownBlock.all.first?.prefix == "")
 }
+
+// MARK: - Filtering the slash menu
+
+@Test func anEmptyQueryOffersEverything() {
+    #expect(MarkdownBlock.matching("") == MarkdownBlock.all)
+    #expect(MarkdownBlock.matching("   ") == MarkdownBlock.all)
+}
+
+@Test func typingNarrowsToWhatWasMeant() {
+    let names = MarkdownBlock.matching("head").map(\.name)
+    #expect(names == ["Heading 1", "Heading 2", "Heading 3"])
+}
+
+@Test func aPrefixMatchBeatsAMatchInTheMiddle() {
+    // "list" is an alias of the bulleted list, so it matches from the start there, and it
+    // appears in the middle of "Numbered list". Someone typing "list" means the first.
+    let names = MarkdownBlock.matching("list").map(\.name)
+    #expect(names == ["Bulleted list", "Numbered list"])
+}
+
+@Test func aliasesFindTheThingPeopleActuallySay() {
+    #expect(MarkdownBlock.matching("h2").map(\.name) == ["Heading 2"])
+    #expect(MarkdownBlock.matching("bullet").map(\.name) == ["Bulleted list"])
+    #expect(MarkdownBlock.matching("todo").map(\.name) == ["To-do"])
+    #expect(MarkdownBlock.matching("hr").map(\.name) == ["Divider"])
+}
+
+@Test func matchingIgnoresCase() {
+    #expect(MarkdownBlock.matching("HEAD").map(\.name) == MarkdownBlock.matching("head").map(\.name))
+}
+
+@Test func nothingMatchingReturnsNothingRatherThanEverything() {
+    // The menu has to be able to say it has no answer, or typing a word would silently
+    // leave the full list on screen and Enter would insert whatever was at the top.
+    #expect(MarkdownBlock.matching("zzz").isEmpty)
+}
+
+@Test func everyBlockHasSomethingToShowOnTheRight() {
+    // Text is the only one with no Markdown to hint at, because its prefix is nothing.
+    for block in MarkdownBlock.all where block.name != "Text" {
+        #expect(!block.hint.isEmpty, "\(block.name) has no hint")
+    }
+}

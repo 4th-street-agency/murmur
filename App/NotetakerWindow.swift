@@ -1181,6 +1181,9 @@ private struct NoteDetail: View {
                         .allowsHitTesting(false)
                 }
                 MarkdownEditor(text: $model.note.thoughts)
+                    // Told to fill. A representable wrapping a scroll view has no size of
+                    // its own to offer, and a ZStack will happily give it none.
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         case .transcript:
             if model.note.transcript.isEmpty {

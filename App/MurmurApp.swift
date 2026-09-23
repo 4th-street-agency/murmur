@@ -42,16 +42,7 @@ struct MurmurApp: App {
             // Posted rather than called: a command lives on the scene, and the notetaker's
             // model belongs to the window's view tree, which a scene cannot reach into.
             // The same route a meeting reminder already takes to get to a note.
-            CommandGroup(replacing: .newItem) {
-                Button("New Note") {
-                    // The window survives being closed, hidden rather than torn down, so
-                    // the notetaker is still listening. It does have to be put back on
-                    // screen, or the note would be started where nobody could see it.
-                    delegate.showMainWindow()
-                    NotificationCenter.default.post(name: .newBlankNoteRequested, object: nil)
-                }
-                .keyboardShortcut("n", modifiers: .command)
-            }
+            CommandGroup(replacing: .newItem) { NewNoteCommand(delegate: delegate) }
         }
         MenuBarExtra("Murmur", systemImage: "waveform") {
             MenuContent(delegate: delegate)
@@ -59,6 +50,29 @@ struct MurmurApp: App {
     }
 
     static let mainWindowID = "murmur-main"
+}
+
+/// Cmd-N, as a view so it can reach `openWindow`.
+///
+/// Suppressing the window at launch means the scene may not exist yet, and a notification
+/// posted at a scene nobody has built reaches nothing: Cmd-N did nothing at all on a fresh
+/// launch. `openWindow` builds it, and only then is there something listening.
+private struct NewNoteCommand: View {
+    @ObservedObject var delegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("New Note") {
+            openWindow(id: MurmurApp.mainWindowID)
+            delegate.showMainWindow()
+            // After the window, so the notetaker exists to hear it. A run loop turn is
+            // enough for the scene to mount.
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .newBlankNoteRequested, object: nil)
+            }
+        }
+        .keyboardShortcut("n", modifiers: .command)
+    }
 }
 
 extension Notification.Name {
