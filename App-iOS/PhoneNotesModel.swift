@@ -153,10 +153,18 @@ final class PhoneNotesModel: ObservableObject {
 
     /// Moves notes to the vault's trash folder. Not a destruction; see `NoteWriter.delete`.
     func delete(_ notes: [Note]) {
+        // The same rule the Mac uses. A note being recorded into is where the transcript
+        // is about to land, and swiping it away mid-take would leave the recorder with
+        // nowhere to put what it heard.
+        let doomed = NoteDeletion.allowed(notes, recording: isRecording ? note : nil)
+        if !NoteDeletion.refused(notes, recording: isRecording ? note : nil).isEmpty {
+            problem = "Stop the recording first. \(note.displayTitle) is still being written."
+        }
+        guard !doomed.isEmpty else { return }
         let writer = self.writer
         let openID = note.id
         Task {
-            for note in notes {
+            for note in doomed {
                 do {
                     try await writer.delete(note)
                     // If the note being edited was one of them, the editor is holding a

@@ -162,6 +162,50 @@ final class NotetakerModel: ObservableObject {
         Log.event("note.close", ["recording": "\(isRecording)", "title": note.displayTitle])
     }
 
+    // MARK: - Deleting
+
+    /// Moves notes to the vault's trash folder.
+    ///
+    /// Not a destruction. `NoteWriter.delete` moves the file to `notes/.trash` beside the
+    /// vault, where Finder can still reach it, because these are the user's own Markdown
+    /// files and an app has no business shredding them.
+    ///
+    /// The note being recorded into is refused. Its file is where the transcript is about
+    /// to land, and deleting it now would leave a running recorder writing to nothing.
+    func delete(_ notes: [Note]) {
+        let live = isRecording ? note : nil
+        let doomed = NoteDeletion.allowed(notes, recording: live)
+        if !NoteDeletion.refused(notes, recording: live).isEmpty {
+            problem = "Stop the recording first. \(note.displayTitle) is still being written."
+            Log.event("note.delete.refused", ["reason": "recording", "title": note.displayTitle])
+        }
+        guard !doomed.isEmpty else { return }
+
+        let writer = self.writer
+        let wasOpen = doomed.contains { $0.id == self.note.id }
+        // Stopped before the first file moves, not after the last. An autosave that fired
+        // in between would write the open note straight back out of the trash.
+        if wasOpen { autosave?.cancel() }
+
+        Task {
+            for doomedNote in doomed {
+                do {
+                    try await writer.delete(doomedNote)
+                    Log.event("note.delete", ["title": doomedNote.displayTitle])
+                } catch {
+                    problem = "Could not delete. \(error.localizedDescription)"
+                    Log.failure("note.delete.failed", ["title": doomedNote.displayTitle])
+                }
+            }
+            if wasOpen {
+                note = Note()
+                isEditing = false
+                phase = .idle
+            }
+            refresh()
+        }
+    }
+
     // MARK: - Folders
 
     @discardableResult
@@ -546,9 +590,11 @@ private struct NoteList: View {
                 BorderedList {
                     ForEach(Array(notes.enumerated()), id: \.element.startedAt) { index, note in
                         VStack(spacing: 0) {
-                            NoteRow(note: note, showsFolder: openFolder == nil) {
-                                model.open(note)
-                            }
+                            NoteRow(
+                                note: note,
+                                showsFolder: openFolder == nil,
+                                open: { model.open(note) },
+                                delete: { model.delete([note]) })
                             if index < notes.count - 1 {
                                 Rectangle().fill(Theme.hairline).frame(height: 1)
                             }
@@ -937,6 +983,7 @@ private struct NoteRow: View {
     let note: Note
     let showsFolder: Bool
     let open: () -> Void
+    let delete: () -> Void
 
     var body: some View {
         Button(action: open) {
@@ -972,6 +1019,9 @@ private struct NoteRow: View {
         // A note with no file behind it has never been saved and has nothing to move, so
         // it is not offered as something that can be picked up.
         .modifier(DraggableNote(note: note))
+        .contextMenu {
+            Button("Delete", systemImage: "trash", role: .destructive, action: delete)
+        }
     }
 }
 
@@ -1105,6 +1155,19 @@ private struct NoteDetail: View {
                 .onSubmit(addTag)
 
             Spacer()
+
+            // Out at the end, away from the controls that are used while writing. Command
+            // and Delete is what the Finder uses for the same move, and this is the same
+            // move: the file goes to the vault's trash, where it can be fetched back.
+            Button(role: .destructive) {
+                model.delete([model.note])
+            } label: {
+                Image(systemName: "trash").font(.system(size: 12))
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .keyboardShortcut(.delete, modifiers: .command)
+            .help("Delete this note. It moves to the vault's trash folder.")
         }
     }
 
