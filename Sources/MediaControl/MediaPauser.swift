@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MurmurCore
 
 /// Sends the system-wide play/pause key.
 public protocol MediaKeySending: Sendable {
@@ -85,9 +86,24 @@ public final class SystemMediaPauser: MediaPausing {
         resumeTask?.cancel()
         resumeTask = nil
 
-        guard !owesResume, isEnabled() else { return }
-        guard !sensor.bundleIDsPlayingOutput().isEmpty else { return }
+        // Every gate says why it closed. This path had no logging at all, so "music did
+        // not pause" was four possible causes with nothing to separate them, and the one
+        // it turned out to be could not be guessed from the outside.
+        guard !owesResume else {
+            Log.event("media.pause.skipped", ["reason": "already paused by this take"])
+            return
+        }
+        guard isEnabled() else {
+            Log.event("media.pause.skipped", ["reason": "turned off in settings"])
+            return
+        }
+        let playing = sensor.bundleIDsPlayingOutput()
+        guard !playing.isEmpty else {
+            Log.event("media.pause.skipped", ["reason": "nothing playing"])
+            return
+        }
         owesResume = true
+        Log.event("media.pause", ["playing": playing.sorted().joined(separator: ",")])
         keys.sendPlayPause()
     }
 
@@ -103,7 +119,12 @@ public final class SystemMediaPauser: MediaPausing {
         // Deliberately not gated on `isEnabled`. Turning the setting off mid-take must not
         // strand paused music: the debt is owed by the toggle already sent, not by the
         // setting's current value.
-        guard owesResume, resumeTask == nil else { return }
+        guard owesResume, resumeTask == nil else {
+            Log.event("media.resume.skipped", [
+                "reason": owesResume ? "already on its way" : "nothing was paused",
+            ])
+            return
+        }
         // The delay is a Bluetooth profile-switch allowance, not a general settling time.
         // A take that never opened a Bluetooth input has nothing to wait for.
         let delay = routeNeedsRecovery ? resumeDelay : .zero
@@ -118,6 +139,7 @@ public final class SystemMediaPauser: MediaPausing {
         guard owesResume else { return }
         owesResume = false
         resumeTask = nil
+        Log.event("media.resume")
         keys.sendPlayPause()
     }
 

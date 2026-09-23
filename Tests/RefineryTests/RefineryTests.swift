@@ -17,13 +17,17 @@ struct RefineryTests {
         vocabulary: [VocabularyEntry] = [VocabularyEntry(spoken: "murmur", written: "Murmur")],
         snippets: [SnippetEntry] = [],
         itn: Bool = false,
-        normalizer: (any TextNormalizing)? = nil
+        normalizer: (any TextNormalizing)? = nil,
+        capitalises: Bool = true,
+        punctuation: Bool = true
     ) -> Refinery {
         Refinery(
             settings: RefinerySettings(
                 snippets: snippets,
                 vocabulary: vocabulary,
-                appliesInverseTextNormalization: itn
+                appliesInverseTextNormalization: itn,
+                appliesSpokenPunctuation: punctuation,
+                capitalisesSentences: capitalises
             ),
             normalizer: normalizer
         )
@@ -79,7 +83,9 @@ struct RefineryTests {
     /// the guard fires only when after * 2 < before, so 8 < 8 is false and the test passed
     /// whether or not the filler stage was guarded.
     @Test func theGuardDoesNotFireOnCorrectFillerRemoval() {
-        let out = refinery(vocabulary: []).outcome(for: "um uh er ah yeah")
+        // Capitalisation off, so what is measured is the guard rather than the case of
+        // the first letter afterwards.
+        let out = refinery(vocabulary: [], capitalises: false).outcome(for: "um uh er ah yeah")
         #expect(out.text == "yeah")
         #expect(out.guardTrips == 0)
     }
@@ -91,7 +97,7 @@ struct RefineryTests {
     /// "a  b  c  d", a 10-to-7 reduction that trips nothing under either counting rule.
     @Test func theGuardDoesNotFireOnPaddedWhitespace() {
         let padded = "a" + String(repeating: " ", count: 20) + "b"
-        let out = refinery(vocabulary: []).outcome(for: padded)
+        let out = refinery(vocabulary: [], capitalises: false).outcome(for: padded)
         #expect(out.text == "a b")
         #expect(out.guardTrips == 0)
     }

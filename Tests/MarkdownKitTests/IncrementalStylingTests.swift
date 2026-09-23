@@ -7,9 +7,15 @@ import Foundation
 import Testing
 @testable import MarkdownKit
 
+// Everything here builds and mutates `NSTextStorage` and asks AppKit for fonts. Those are
+// main-thread objects, and the tests run in parallel with others that drive AppKit on the
+// main actor, which made this file fail about one run in ten with a range that carried no
+// attributes at all. Pinning it to the main actor is the fix; the styler itself is pure.
+@MainActor
 private var font: PlatformFont { .systemFont(ofSize: 14) }
 
 /// Every attribute in the storage, as one comparable value.
+@MainActor
 private func attributes(of storage: NSTextStorage) -> [String] {
     var out: [String] = []
     let full = NSRange(location: 0, length: storage.length)
@@ -24,6 +30,7 @@ private func attributes(of storage: NSTextStorage) -> [String] {
 
 /// Types `insert` at `caret`, styling only what changed, and returns the result beside a
 /// storage styled from scratch. They have to agree.
+@MainActor
 private func typed(into text: String, _ insert: String, at caret: Int) -> (incremental: [String], whole: [String]) {
     let incremental = NSTextStorage(string: text)
     MarkdownStyler.apply(to: incremental, baseFont: font)
@@ -37,11 +44,13 @@ private func typed(into text: String, _ insert: String, at caret: Int) -> (incre
     return (attributes(of: incremental), attributes(of: whole))
 }
 
+@MainActor
 @Test func typingALetterStylesTheSameAsStylingEverything() {
     let result = typed(into: "# Title\nsome words\n- [ ] a task", "x", at: 12)
     #expect(result.incremental == result.whole)
 }
 
+@MainActor
 @Test func typingTheSpaceThatMakesAHeadingRestylesTheLine() {
     // "#Title" is not a heading; "# Title" is. The space is one character and it changes
     // the whole line, which is the case a naive "restyle one character" would miss.
@@ -49,42 +58,50 @@ private func typed(into text: String, _ insert: String, at caret: Int) -> (incre
     #expect(result.incremental == result.whole)
 }
 
+@MainActor
 @Test func pressingReturnDoesNotHandTheHeadingsFontToTheNewLine() {
     // The split inherits attributes, so the line below a heading would come out huge.
     let result = typed(into: "# Title", "\n", at: 7)
     #expect(result.incremental == result.whole)
 }
 
+@MainActor
 @Test func pressingReturnInsideALineStylesBothHalves() {
     let result = typed(into: "# Title and more", "\n", at: 8)
     #expect(result.incremental == result.whole)
 }
 
+@MainActor
 @Test func typingTheLastBracketOfATodoHidesTheWholeMarker() {
     let result = typed(into: "- [ ] a task", "x", at: 3)
     #expect(result.incremental == result.whole)
 }
 
+@MainActor
 @Test func typingAtTheVeryStartOfTheNoteIsStyledToo() {
     let result = typed(into: "Title\nbody", "#", at: 0)
     #expect(result.incremental == result.whole)
 }
 
+@MainActor
 @Test func typingAtTheVeryEndOfTheNoteIsStyledToo() {
     let result = typed(into: "# Title\nbod", "y", at: 11)
     #expect(result.incremental == result.whole)
 }
 
+@MainActor
 @Test func theThirdDashThatMakesADividerRestylesTheLine() {
     let result = typed(into: "--\nbelow", "-", at: 2)
     #expect(result.incremental == result.whole)
 }
 
+@MainActor
 @Test func typingIntoAnEmptyNoteIsStyled() {
     let result = typed(into: "", "#", at: 0)
     #expect(result.incremental == result.whole)
 }
 
+@MainActor
 @Test func everyCaretPositionInANoteStylesTheSameEitherWay() {
     // The property, everywhere, rather than at the handful of places I thought of.
     let text = "# Title\n- [ ] a task\n> quoted\n---\nplain **bold** words"
@@ -94,6 +111,7 @@ private func typed(into text: String, _ insert: String, at caret: Int) -> (incre
     }
 }
 
+@MainActor
 @Test func deletingACharacterStylesTheSameAsStylingEverything() {
     let text = "# Title\n- [ ] a task\n---\nwords"
     for caret in 1...(text as NSString).length {
@@ -110,6 +128,7 @@ private func typed(into text: String, _ insert: String, at caret: Int) -> (incre
     }
 }
 
+@MainActor
 @Test func aKeystrokeInALongNoteIsStyledInWellUnderAFrame() {
     // The measurement this was built for. Styling the whole note on every keystroke cost
     // 37ms in a note this size, against a 16ms frame, so typing into a long meeting note
@@ -135,6 +154,7 @@ private func typed(into text: String, _ insert: String, at caret: Int) -> (incre
     #expect(best < 5, "one keystroke took \(String(format: "%.2f", best))ms")
 }
 
+@MainActor
 @Test func theDecorationsOfALongNoteAreWorkedOutInWellUnderAFrame() {
     // This one cannot be incremental: every offset after an edit has moved, so the whole
     // note is read on every keystroke. It has to stay cheap.

@@ -70,6 +70,33 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         self.launchesAtLogin = launchesAtLogin
     }
 
+    /// Decodes a file written by any earlier version.
+    ///
+    /// Every absent key falls back to its default instead of throwing. This is not a
+    /// nicety: `SettingsStore` treats an unreadable file as no file, moves it aside and
+    /// hands back defaults, so one missing key used to cost the user their vault
+    /// location, their vocabulary, their folders and their calendar choices. Adding a
+    /// field to this type was a breaking change and nothing said so.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = MurmurSettings()
+        self.init(
+            pausesMediaDuringDictation: try container.decodeIfPresent(Bool.self, forKey: .pausesMediaDuringDictation) ?? defaults.pausesMediaDuringDictation,
+            inputDevice: try container.decodeIfPresent(InputDeviceSetting.self, forKey: .inputDevice) ?? defaults.inputDevice,
+            refinery: try container.decodeIfPresent(RefinerySettings.self, forKey: .refinery) ?? defaults.refinery,
+            vaultRoot: try container.decodeIfPresent(URL.self, forKey: .vaultRoot) ?? defaults.vaultRoot,
+            recordsMicrophoneInNotes: try container.decodeIfPresent(Bool.self, forKey: .recordsMicrophoneInNotes) ?? defaults.recordsMicrophoneInNotes,
+            hasCompletedSetup: try container.decodeIfPresent(Bool.self, forKey: .hasCompletedSetup) ?? defaults.hasCompletedSetup,
+            noteTemplates: try container.decodeIfPresent([NoteTemplate].self, forKey: .noteTemplates) ?? defaults.noteTemplates,
+            noteFolders: try container.decodeIfPresent([NoteFolder].self, forKey: .noteFolders) ?? defaults.noteFolders,
+            cleansDictationWithModel: try container.decodeIfPresent(Bool.self, forKey: .cleansDictationWithModel) ?? defaults.cleansDictationWithModel,
+            meetingCalendarIDs: try container.decodeIfPresent([String].self, forKey: .meetingCalendarIDs) ?? defaults.meetingCalendarIDs,
+            remindsBeforeMeetings: try container.decodeIfPresent(Bool.self, forKey: .remindsBeforeMeetings) ?? defaults.remindsBeforeMeetings,
+            reminderMinutesBefore: try container.decodeIfPresent(Int.self, forKey: .reminderMinutesBefore) ?? defaults.reminderMinutesBefore,
+            launchesAtLogin: try container.decodeIfPresent(Bool.self, forKey: .launchesAtLogin) ?? defaults.launchesAtLogin
+        )
+    }
+
     /// Folder details, with the absent case flattened away for callers.
     public var folders: [NoteFolder] {
         get { noteFolders ?? [] }

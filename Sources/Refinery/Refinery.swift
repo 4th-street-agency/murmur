@@ -37,6 +37,13 @@ public struct Refinery: Sendable {
         }
         text = SnippetRule.apply(text, snippets: settings.snippets)
 
+        // Before the vocabulary and the tidy pass. Marks put in here are what the tidy
+        // pass then pulls tight against the word in front of them, and what the
+        // capitalisation pass reads to find where one sentence ends and the next starts.
+        if settings.appliesSpokenPunctuation {
+            text = SpokenPunctuationRule.apply(text, commands: settings.punctuation)
+        }
+
         // Content-preserving stages. These may correct and reshape but must never delete
         // half the content, which is exactly what decode-time boosting did.
         (text, trips) = guarding(
@@ -47,6 +54,12 @@ public struct Refinery: Sendable {
         }
 
         (text, trips) = guarding(TidyRule.apply(text), from: text, trips)
+
+        // Last, so it reads the punctuation every earlier stage settled on. It only ever
+        // raises the case of a letter, so it cannot destroy its input and is not guarded.
+        if settings.capitalisesSentences {
+            text = CapitalisationRule.apply(text)
+        }
 
         // Whole-pipeline rule: never hand back nothing for something.
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

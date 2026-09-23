@@ -129,6 +129,7 @@ public final class DictationController {
         // covers what was actually recorded and its duration is the length of the audio.
         captureStartedAt = audioStartedAt ?? Date()
         pill?.show(state)
+        Log.event("take.begin", ["prerolled": "\(prerolling)"])
         // Before the recorder opens the input, not after. Asking what is playing while our
         // own capture is running invites the microphone into the answer, and the music
         // should stop as the user starts speaking rather than a beat later.
@@ -175,6 +176,9 @@ public final class DictationController {
         audioStartedAt = nil
 
         let samples = await recorder.stop()
+        Log.event("take.captured", [
+            "seconds": String(format: "%.1f", Date().timeIntervalSince(startedAt)),
+        ])
         // Resumed here rather than at the end of the take: the user has stopped speaking,
         // so there is no reason to hold their music through transcription, injection and
         // the vault write. Every path below this line returns without touching it again.
@@ -194,6 +198,10 @@ public final class DictationController {
         }
 
         let transcribed = transcription.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        Log.event("take.transcribed", [
+            "words": "\(transcribed.split(separator: " ").count)",
+            "confidence": String(format: "%.2f", transcription.confidence),
+        ])
 
         // The context is read here, before any refinement or tidying, for two reasons.
         // A model pass takes a second or more, and sampling the frontmost app after it
@@ -215,10 +223,18 @@ public final class DictationController {
         // Refinement happens before the guard's text is used, so the text sent to the
         // cursor and the text written to the vault are the same string.
         let refined = refinery?.refine(transcribed) ?? transcribed
+        if refined != transcribed {
+            Log.event("take.refined", ["changed": "\(edits(from: transcribed, to: refined))"])
+        }
         var text = refined
         if !isSecurityRefusal, let tidier {
             pill?.show(.transcribing)
+            let startedTidying = Date()
             text = (try? await tidier.tidy(refined)) ?? refined
+            Log.event("take.tidied", [
+                "ms": "\(Int(Date().timeIntervalSince(startedTidying) * 1000))",
+                "kept": "\(text != refined)",
+            ])
         }
         let rawText = (text == transcribed) ? nil : transcribed
         guard !text.isEmpty else {
@@ -266,8 +282,13 @@ public final class DictationController {
         var vaultFailed = false
         do {
             try await writer.append(take)
+            Log.event("take.saved", ["inserted": "\(take.wasInserted)"])
         } catch {
             vaultFailed = true
+            // The vault is the product's promise. A take that never reached it, with no
+            // line anywhere saying so, is how a folder of dictation history turns out to
+            // be empty weeks later.
+            Log.failure("take.save.failed", ["error": error.localizedDescription])
         }
 
         // The pill carries the real words even on a security refusal, while the vault above
@@ -304,4 +325,14 @@ public final class DictationController {
             self?.pill?.show(.hidden)
         }
     }
+    /// How many words a pass changed, for the log.
+    ///
+    /// A count rather than the words themselves. The log is a plain file that sits around
+    /// for weeks, and what someone dictates is the most private thing this app touches.
+    private func edits(from before: String, to after: String) -> Int {
+        let old = before.split(separator: " ")
+        let new = after.split(separator: " ")
+        return zip(old, new).filter { $0 != $1 }.count + abs(old.count - new.count)
+    }
+
 }
