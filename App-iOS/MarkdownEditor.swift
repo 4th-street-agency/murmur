@@ -18,7 +18,7 @@ struct MarkdownEditor: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = DecoratedTextView(frame: .zero, textContainer: nil)
         view.delegate = context.coordinator
         view.font = font
         view.backgroundColor = .clear
@@ -54,7 +54,7 @@ struct MarkdownEditor: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: MarkdownEditor
-        weak var textView: UITextView?
+        weak var textView: DecoratedTextView?
         /// Where the slash sits while its menu is open.
         private(set) var slashLocation: Int?
 
@@ -72,8 +72,12 @@ struct MarkdownEditor: UIViewRepresentable {
         }
 
         func restyle() {
-            guard let storage = textView?.textStorage else { return }
-            MarkdownStyler.apply(to: storage, baseFont: parent.font)
+            guard let view = textView else { return }
+            MarkdownStyler.apply(to: view.textStorage, baseFont: parent.font)
+            // In step with the styling, always. These two disagreeing is the one failure
+            // that reads as lost text: a hidden marker with nothing drawn over it.
+            view.decorationView.decorations = MarkdownStyler.decorations(in: view.text)
+            view.setNeedsLayout()
         }
 
         private func offerBlocksIfSlashTyped() {

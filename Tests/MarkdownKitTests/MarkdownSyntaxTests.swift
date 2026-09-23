@@ -136,3 +136,101 @@ import Testing
         #expect(!block.hint.isEmpty, "\(block.name) has no hint")
     }
 }
+
+// MARK: - To-dos
+
+@Test func anUntickedBoxIsATodoThatIsNotDone() {
+    let todo = MarkdownSyntax.todo(of: "- [ ] call the client")
+    #expect(todo?.isDone == false)
+    #expect(todo?.marker == "- [ ]")
+}
+
+@Test func aTickedBoxIsDoneWhateverCaseTheXIs() {
+    #expect(MarkdownSyntax.todo(of: "- [x] done")?.isDone == true)
+    #expect(MarkdownSyntax.todo(of: "- [X] done")?.isDone == true)
+}
+
+@Test func theMarkerIsTheTextItself() {
+    // Not rebuilt from the pieces. A marker that disagreed with the line by one character
+    // would hide the wrong number of them.
+    #expect(MarkdownSyntax.todo(of: "- [X] done")?.marker == "- [X]")
+    #expect(MarkdownSyntax.todo(of: "* [ ] done")?.marker == "* [ ]")
+}
+
+@Test func anAsteriskBulletCanCarryABoxToo() {
+    #expect(MarkdownSyntax.todo(of: "* [ ] buy milk")?.isDone == false)
+}
+
+@Test func aBulletWithoutABoxIsNotATodo() {
+    #expect(MarkdownSyntax.todo(of: "- just a bullet") == nil)
+    #expect(MarkdownSyntax.todo(of: "plain text") == nil)
+}
+
+@Test func wordsInBracketsAreABulletRatherThanABox() {
+    // Hiding this marker would take the words with it.
+    #expect(MarkdownSyntax.todo(of: "- [see notes] follow up") == nil)
+    #expect(MarkdownSyntax.isBullet("- [see notes] follow up"))
+}
+
+@Test func abbreviationsInBracketsAreNotBoxes() {
+    // The closing bracket has to be where a box would put it. Without that check
+    // "- [xyz] thing" reads as ticked and the marker swallows "- [xy".
+    #expect(MarkdownSyntax.todo(of: "- [xyz] thing") == nil)
+    #expect(MarkdownSyntax.todo(of: "- [ x] thing") == nil)
+}
+
+@Test func aHalfTypedBoxIsNotYetATodo() {
+    #expect(MarkdownSyntax.todo(of: "- [") == nil)
+    #expect(MarkdownSyntax.todo(of: "- [ ") == nil)
+}
+
+@Test func theBoxTheSlashMenuInsertsIsReadBackAsATodo() {
+    // The block's prefix and the rule that recognises it have to agree, or picking
+    // "To-do" from the menu would insert something the editor does not draw.
+    let todoBlock = MarkdownBlock.all.first { $0.name == "To-do" }
+    let inserted = try! #require(todoBlock).prefix
+    #expect(MarkdownSyntax.todo(of: inserted)?.isDone == false)
+}
+
+// MARK: - Dividers
+
+@Test func threeDashesAreADivider() {
+    #expect(MarkdownSyntax.isDivider("---"))
+    #expect(MarkdownSyntax.isDivider("***"))
+    #expect(MarkdownSyntax.isDivider("___"))
+}
+
+@Test func moreThanThreeIsStillADivider() {
+    #expect(MarkdownSyntax.isDivider("-----"))
+}
+
+@Test func spacesBetweenTheMarksDoNotStopIt() {
+    // CommonMark allows it, so a file written elsewhere will contain it.
+    #expect(MarkdownSyntax.isDivider("- - -"))
+}
+
+@Test func twoMarksAreNotEnough() {
+    #expect(!MarkdownSyntax.isDivider("--"))
+}
+
+@Test func aMixOfMarksIsNotADivider() {
+    #expect(!MarkdownSyntax.isDivider("-*-"))
+}
+
+@Test func anEmptyLineIsNotADivider() {
+    #expect(!MarkdownSyntax.isDivider(""))
+    #expect(!MarkdownSyntax.isDivider("   "))
+}
+
+@Test func aBulletIsNotADivider() {
+    #expect(!MarkdownSyntax.isDivider("- a point"))
+}
+
+@Test func theDividerTheSlashMenuInsertsIsReadBackAsOne() {
+    let block = MarkdownBlock.all.first { $0.name == "Divider" }
+    let inserted = try! #require(block).prefix
+    // The prefix carries a newline so the caret lands under the rule, so the rule itself
+    // is the first line of it.
+    let firstLine = inserted.split(separator: "\n", omittingEmptySubsequences: false).first ?? ""
+    #expect(MarkdownSyntax.isDivider(String(firstLine)))
+}

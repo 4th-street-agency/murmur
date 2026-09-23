@@ -45,7 +45,15 @@ struct MarkdownEditor: NSViewRepresentable {
         scroll.setContentHuggingPriority(.defaultLow, for: .horizontal)
         scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
 
+        // Over the text, because everything it draws sits on characters the styler has
+        // made transparent. It follows the text view's size, which grows with the note.
+        let decorations = MarkdownDecorationView(frame: textView.bounds)
+        decorations.textView = textView
+        decorations.autoresizingMask = [.width, .height]
+        textView.addSubview(decorations)
+
         context.coordinator.textView = textView
+        context.coordinator.decorations = decorations
         context.coordinator.restyle()
         return scroll
     }
@@ -68,6 +76,7 @@ struct MarkdownEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: MarkdownEditor
         weak var textView: NSTextView?
+        weak var decorations: MarkdownDecorationView?
         private lazy var menu = SlashMenu { [weak self] block in self?.insert(block) }
 
         init(_ parent: MarkdownEditor) { self.parent = parent }
@@ -127,6 +136,9 @@ struct MarkdownEditor: NSViewRepresentable {
         func restyle() {
             guard let storage = textView?.textStorage else { return }
             MarkdownStyler.apply(to: storage, baseFont: parent.font)
+            // In step with the styling, always. These two disagreeing is the one failure
+            // that reads as lost text: a hidden marker with nothing drawn over it.
+            decorations?.decorations = MarkdownStyler.decorations(in: storage.string)
         }
 
         // MARK: - The slash menu

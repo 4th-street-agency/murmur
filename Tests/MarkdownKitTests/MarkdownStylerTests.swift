@@ -106,3 +106,77 @@ private func font(of storage: NSTextStorage, at index: Int) -> PlatformFont? {
     #expect(MarkdownEditing.replacement(for: block, slashAt: 5, caret: 2, length: 10) == nil)
     #expect(MarkdownEditing.replacement(for: block, slashAt: 0, caret: 99, length: 10) == nil)
 }
+
+// MARK: - Checkboxes and rules
+
+private func colour(of storage: NSTextStorage, at index: Int) -> PlatformColor? {
+    storage.attribute(.foregroundColor, at: index, effectiveRange: nil) as? PlatformColor
+}
+
+private func isHidden(_ storage: NSTextStorage, at index: Int) -> Bool {
+    colour(of: storage, at: index)?.cgColor.alpha == 0
+}
+
+@Test func aTodoMarkerIsHiddenSoTheBoxCanBeDrawnOverIt() {
+    let storage = styled("- [ ] call the client")
+    for index in 0..<5 { #expect(isHidden(storage, at: index)) }
+    // The space and the words are not.
+    #expect(!isHidden(storage, at: 5))
+    #expect(!isHidden(storage, at: 6))
+}
+
+@Test func aFinishedTodoIsStruckThrough() {
+    let storage = styled("- [x] done")
+    let style = storage.attribute(.strikethroughStyle, at: 7, effectiveRange: nil) as? Int
+    #expect(style == NSUnderlineStyle.single.rawValue)
+}
+
+@Test func anUnfinishedTodoIsNotStruckThrough() {
+    let storage = styled("- [ ] not yet")
+    #expect(storage.attribute(.strikethroughStyle, at: 7, effectiveRange: nil) == nil)
+}
+
+@Test func anOrdinaryBulletKeepsItsVisibleMarker() {
+    // Dimmed, not hidden. There is nothing drawn over this one.
+    let storage = styled("- a point")
+    #expect(!isHidden(storage, at: 0))
+}
+
+@Test func aDividerIsHiddenAcrossTheWholeLine() {
+    let storage = styled("---")
+    for index in 0..<3 { #expect(isHidden(storage, at: index)) }
+}
+
+@Test func aDividerHidesOnlyItsOwnLine() {
+    let storage = styled("above\n---\nbelow")
+    #expect(!isHidden(storage, at: 0))
+    #expect(isHidden(storage, at: 6))
+    #expect(!isHidden(storage, at: 10))
+}
+
+@Test func everyHiddenRunHasSomethingDrawnOverIt() {
+    // The two halves have to agree. A marker hidden with no decoration to cover it is a
+    // blank line, which is the one failure that looks like data loss.
+    let text = "# Heading\n- [ ] one\n- [x] two\n---\nbody\n- plain"
+    let storage = styled(text)
+    let covered = MarkdownStyler.decorations(in: text).reduce(into: IndexSet()) { set, decoration in
+        switch decoration {
+        case let .checkbox(range, _): set.insert(integersIn: Range(range)!)
+        case let .rule(range): set.insert(integersIn: Range(range)!)
+        }
+    }
+    for index in 0..<(text as NSString).length where isHidden(storage, at: index) {
+        #expect(covered.contains(index), "character \(index) is hidden and undrawn")
+    }
+}
+
+@Test func decorationsLandOnTheMarkersThemselves() {
+    let text = "- [ ] one\n---"
+    let found = MarkdownStyler.decorations(in: text)
+    #expect(found == [.checkbox(NSRange(location: 0, length: 5), isDone: false),
+                      .rule(NSRange(location: 10, length: 3))])
+}
+
+@Test func aNoteWithNothingToDrawAsksForNothing() {
+    #expect(MarkdownStyler.decorations(in: "# Heading\nbody\n- plain").isEmpty)
+}

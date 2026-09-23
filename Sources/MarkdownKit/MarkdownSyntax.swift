@@ -34,6 +34,48 @@ public enum MarkdownSyntax {
 
     public static func isQuote(_ line: String) -> Bool { line.hasPrefix("> ") }
 
+    /// A checkbox line, and whether it is ticked.
+    public struct Todo: Sendable, Equatable {
+        /// The `- [ ]` that makes it one, without the space that follows.
+        ///
+        /// The space is left out so it stays visible: the marker is hidden on screen and
+        /// the box is drawn in its place, and a hidden space is the gap between the box
+        /// and the words.
+        public let marker: String
+        public let isDone: Bool
+    }
+
+    /// Reads a to-do out of a line, or nil when it is an ordinary bullet.
+    ///
+    /// Anything between the brackets other than a space or an x is not a to-do. A line
+    /// like `- [see notes]` is a bullet that happens to open with a bracket, and treating
+    /// it as a checkbox would hide the words inside it.
+    public static func todo(of line: String) -> Todo? {
+        guard let bullet = ["- ", "* "].first(where: { line.hasPrefix($0) }) else { return nil }
+        let rest = line.dropFirst(bullet.count)
+        guard rest.count >= 3, rest.first == "[", rest.dropFirst(2).first == "]" else { return nil }
+        // Taken from the line rather than rebuilt, so the marker is always exactly the
+        // text it describes. `- [X]` and `- [x]` are both done, and a rebuilt marker
+        // would quietly disagree with one of them about what is on screen.
+        let marker = String(line.prefix(bullet.count + 3))
+        switch rest.dropFirst().first {
+        case " ": return Todo(marker: marker, isDone: false)
+        case "x", "X": return Todo(marker: marker, isDone: true)
+        default: return nil
+        }
+    }
+
+    /// A thematic break: the line that should read as a rule across the note.
+    ///
+    /// Three or more of one character from `-*_`, spaces ignored, which is what CommonMark
+    /// says and what every other editor will agree with when it opens the file. Checked
+    /// before bullets, because `- - -` is a rule and `- ` is a bullet, and the rule wins.
+    public static func isDivider(_ line: String) -> Bool {
+        let bare = line.filter { !$0.isWhitespace }
+        guard bare.count >= 3, let first = bare.first, "-*_".contains(first) else { return false }
+        return bare.allSatisfy { $0 == first }
+    }
+
     public static func isBullet(_ line: String) -> Bool {
         line.hasPrefix("- ") || line.hasPrefix("* ")
     }

@@ -5,6 +5,19 @@ import UIKit
 #endif
 import Foundation
 
+/// Something the editor draws that no font can express.
+///
+/// A checkbox and a rule are shapes, not letters, so the styler cannot produce them by
+/// setting attributes. It hides the characters instead and says here where the shapes go,
+/// and the text view draws them. The two halves belong together: hide the marker without
+/// drawing, and the line looks blank.
+public enum MarkdownDecoration: Sendable, Equatable {
+    /// A box, over the `- [ ]` that has been hidden to make room for it.
+    case checkbox(NSRange, isDone: Bool)
+    /// A rule across the note, over the `---` that has been hidden.
+    case rule(NSRange)
+}
+
 /// Applies Markdown styling to text storage.
 ///
 /// Takes an `NSTextStorage` rather than living inside the text view, so it can be
@@ -26,9 +39,52 @@ public enum MarkdownStyler {
         storage.endEditing()
     }
 
+    /// Where the editor should draw, for text the styler has hidden.
+    ///
+    /// Reads the same lines by the same rules as `apply`, so the shapes land exactly on
+    /// the characters that were made invisible.
+    public static func decorations(in text: String) -> [MarkdownDecoration] {
+        var found: [MarkdownDecoration] = []
+        let full = NSRange(location: 0, length: (text as NSString).length)
+        (text as NSString).enumerateSubstrings(in: full, options: .byLines) { line, range, _, _ in
+            guard let line else { return }
+            if MarkdownSyntax.isDivider(line) {
+                found.append(.rule(range))
+            } else if let todo = MarkdownSyntax.todo(of: line) {
+                found.append(.checkbox(
+                    NSRange(location: range.location, length: (todo.marker as NSString).length),
+                    isDone: todo.isDone))
+            }
+        }
+        return found
+    }
+
     private static func style(
         line: String, at range: NSRange, in storage: NSTextStorage, baseFont: PlatformFont
     ) {
+        // Before headings and bullets both: `---` is neither, and `- - -` would read as a
+        // bullet if it were asked second.
+        if MarkdownSyntax.isDivider(line) {
+            // The dashes stay in the file and keep their place in the line, so the caret
+            // still lands on them, but the rule drawn over them is what is read.
+            storage.addAttributes([.foregroundColor: PlatformColor.clear], range: range)
+            return
+        }
+        if let todo = MarkdownSyntax.todo(of: line) {
+            let markerLength = (todo.marker as NSString).length
+            storage.addAttributes(
+                [.foregroundColor: PlatformColor.clear],
+                range: NSRange(location: range.location, length: markerLength))
+            let body = NSRange(
+                location: range.location + markerLength, length: range.length - markerLength)
+            if todo.isDone, body.length > 0 {
+                storage.addAttributes([
+                    .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                    .foregroundColor: PlatformInk.tertiary,
+                ], range: body)
+            }
+            return
+        }
         if let heading = MarkdownSyntax.heading(of: line) {
             let markerLength = (heading.marker as NSString).length
             storage.addAttributes(
