@@ -32,6 +32,12 @@ struct MurmurApp: App {
         // in your face every morning for a feature that works without one. Open it from
         // the menu bar, from Cmd-N, or by clicking the Dock icon.
         .defaultLaunchBehavior(.suppressed)
+        // Suppressing the launch is not enough on its own. macOS restores whichever
+        // windows were open when the app last quit, so the moment you opened the window
+        // once it came back at every launch afterwards, which is the behaviour this was
+        // meant to remove. Measured: a fresh install opened none, the same install after
+        // one window had been opened brought it back.
+        .restorationBehavior(.disabled)
         .commands {
             // Posted rather than called: a command lives on the scene, and the notetaker's
             // model belongs to the window's view tree, which a scene cannot reach into.
