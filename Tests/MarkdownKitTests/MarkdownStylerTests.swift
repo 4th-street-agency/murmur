@@ -1,7 +1,11 @@
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 import Testing
-@testable import MurmurUI
+@testable import MarkdownKit
 
 /// Storage rather than a text view on screen: these run in a test process with no window,
 /// which is the point. The editor's behaviour used to be reachable only by typing into
@@ -12,8 +16,8 @@ private func styled(_ text: String) -> NSTextStorage {
     return storage
 }
 
-private func font(of storage: NSTextStorage, at index: Int) -> NSFont? {
-    storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont
+private func font(of storage: NSTextStorage, at index: Int) -> PlatformFont? {
+    storage.attribute(.font, at: index, effectiveRange: nil) as? PlatformFont
 }
 
 @Test func aHeadingIsBiggerThanItsBody() {
@@ -35,10 +39,10 @@ private func font(of storage: NSTextStorage, at index: Int) -> NSFont? {
     // It stays in the text, because the file has to remain Markdown, but it should not
     // shout as loudly as the heading it makes.
     let storage = styled("## Section")
-    let marker = storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
-    let heading = storage.attribute(.foregroundColor, at: 4, effectiveRange: nil) as? NSColor
-    #expect(marker == .tertiaryLabelColor)
-    #expect(heading == .labelColor)
+    let marker = storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? PlatformColor
+    let heading = storage.attribute(.foregroundColor, at: 4, effectiveRange: nil) as? PlatformColor
+    #expect(marker == PlatformInk.tertiary)
+    #expect(heading == PlatformInk.label)
     #expect((font(of: storage, at: 0)?.pointSize ?? 0) < (font(of: storage, at: 4)?.pointSize ?? 0))
 }
 
@@ -58,8 +62,8 @@ private func font(of storage: NSTextStorage, at index: Int) -> NSFont? {
 
 @Test func codeRendersMonospaced() {
     let storage = styled("run `make test` now")
-    let code = storage.attribute(.foregroundColor, at: 6, effectiveRange: nil) as? NSColor
-    #expect(code == .systemPink)
+    let code = storage.attribute(.foregroundColor, at: 6, effectiveRange: nil) as? PlatformColor
+    #expect(code == PlatformInk.code)
 }
 
 @Test func restylingTwiceLeavesTheSameResult() {

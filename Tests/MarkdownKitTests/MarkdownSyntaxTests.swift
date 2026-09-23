@@ -1,6 +1,11 @@
+#if canImport(AppKit)
+import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 import Testing
-@testable import MurmurUI
+@testable import MarkdownKit
 
 // MARK: - Headings
 

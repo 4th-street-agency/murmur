@@ -1,4 +1,8 @@
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 /// Applies Markdown styling to text storage.
@@ -9,12 +13,12 @@ import Foundation
 /// machine, and a bug that made the editor refuse every keystroke went unnoticed until
 /// someone did.
 public enum MarkdownStyler {
-    public static func apply(to storage: NSTextStorage, baseFont: NSFont) {
+    public static func apply(to storage: NSTextStorage, baseFont: PlatformFont) {
         let text = storage.string
         let full = NSRange(location: 0, length: (text as NSString).length)
 
         storage.beginEditing()
-        storage.setAttributes([.font: baseFont, .foregroundColor: NSColor.labelColor], range: full)
+        storage.setAttributes([.font: baseFont, .foregroundColor: PlatformInk.label], range: full)
         (text as NSString).enumerateSubstrings(in: full, options: .byLines) { line, range, _, _ in
             guard let line else { return }
             style(line: line, at: range, in: storage, baseFont: baseFont)
@@ -23,28 +27,28 @@ public enum MarkdownStyler {
     }
 
     private static func style(
-        line: String, at range: NSRange, in storage: NSTextStorage, baseFont: NSFont
+        line: String, at range: NSRange, in storage: NSTextStorage, baseFont: PlatformFont
     ) {
         if let heading = MarkdownSyntax.heading(of: line) {
             let markerLength = (heading.marker as NSString).length
             storage.addAttributes(
-                [.font: NSFont.systemFont(ofSize: heading.size, weight: heading.weight)],
+                [.font: PlatformFont.systemFont(ofSize: heading.size, weight: heading.weight)],
                 range: range)
             // The marker stays in the text but steps out of the way, so the line reads as
             // a heading while remaining Markdown another editor can change.
             storage.addAttributes(
-                [.foregroundColor: NSColor.tertiaryLabelColor,
-                 .font: NSFont.systemFont(ofSize: heading.size * 0.7, weight: .regular)],
+                [.foregroundColor: PlatformInk.tertiary,
+                 .font: PlatformFont.systemFont(ofSize: heading.size * 0.7, weight: .regular)],
                 range: NSRange(location: range.location, length: markerLength))
             return
         }
         if MarkdownSyntax.isQuote(line) {
-            storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor], range: range)
+            storage.addAttributes([.foregroundColor: PlatformInk.secondary], range: range)
             return
         }
         if MarkdownSyntax.isBullet(line) {
             storage.addAttributes(
-                [.foregroundColor: NSColor.tertiaryLabelColor],
+                [.foregroundColor: PlatformInk.tertiary],
                 range: NSRange(location: range.location, length: 2))
         }
         inline(in: line, at: range, storage: storage, baseFont: baseFont)
@@ -56,13 +60,13 @@ public enum MarkdownStyler {
     /// half-finished emphasis means, and while someone is mid-word the answer is "nothing
     /// yet", which is what failing to match already gives.
     private static func inline(
-        in line: String, at range: NSRange, storage: NSTextStorage, baseFont: NSFont
+        in line: String, at range: NSRange, storage: NSTextStorage, baseFont: PlatformFont
     ) {
         let rules: [(pattern: String, attributes: [NSAttributedString.Key: Any])] = [
-            ("\\*\\*(.+?)\\*\\*", [.font: NSFont.boldSystemFont(ofSize: baseFont.pointSize)]),
+            ("\\*\\*(.+?)\\*\\*", [.font: PlatformFont.boldSystemFont(ofSize: baseFont.pointSize)]),
             ("`(.+?)`", [
-                .font: NSFont.monospacedSystemFont(ofSize: baseFont.pointSize - 1, weight: .regular),
-                .foregroundColor: NSColor.systemPink,
+                .font: PlatformFont.monospacedSystemFont(ofSize: baseFont.pointSize - 1, weight: .regular),
+                .foregroundColor: PlatformInk.code,
             ]),
         ]
         for rule in rules {

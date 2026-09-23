@@ -1,4 +1,8 @@
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 /// The decisions the editor makes about a line of Markdown.
@@ -10,7 +14,7 @@ public enum MarkdownSyntax {
     public struct Heading: Sendable, Equatable {
         public let marker: String
         public let size: CGFloat
-        public let weight: NSFont.Weight
+        public let weight: PlatformFont.Weight
     }
 
     /// Order does not matter, and that is worth stating because it looks like it should.

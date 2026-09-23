@@ -1,3 +1,4 @@
+import MarkdownKit
 import MurmurCore
 import SwiftUI
 import Vault
@@ -16,6 +17,9 @@ struct NoteScreen: View {
     @State private var tab: NoteTab = .thoughts
     @State private var newTag = ""
     @FocusState private var taggingFocused: Bool
+    /// What has been typed after a slash, or nil when no menu is showing.
+    @State private var slashQuery: String?
+    @State private var editor = EditorHandle()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,7 +46,20 @@ struct NoteScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.horizontal, 16)
         }
-        .safeAreaInset(edge: .bottom) { recordBar }
+        // Above the keyboard rather than floating at the caret. A panel anchored to the
+        // caret is a desktop idea: on a phone the caret is usually under the thumb and
+        // half the screen is keyboard.
+        .safeAreaInset(edge: .bottom) {
+            if let query = slashQuery {
+                SlashBar(query: query) { block in
+                    editor.insert?(block)
+                } dismiss: {
+                    editor.close?()
+                }
+            } else {
+                recordBar
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: model.note) { _, _ in model.noteEdited() }
         .onDisappear { model.closeNote() }
@@ -137,11 +154,10 @@ struct NoteScreen: View {
     @ViewBuilder private var content: some View {
         switch tab {
         case .thoughts:
-            TextEditor(text: $model.note.thoughts)
-                .scrollContentBackground(.hidden)
+            MarkdownEditor(text: $model.note.thoughts, slashQuery: $slashQuery, handle: editor)
                 .overlay(alignment: .topLeading) {
                     if model.note.thoughts.isEmpty {
-                        Text("Type what matters. Markdown works.")
+                        Text("Type what matters. Type / for headings and lists.")
                             .foregroundStyle(.tertiary)
                             .padding(.top, 8)
                             .allowsHitTesting(false)
