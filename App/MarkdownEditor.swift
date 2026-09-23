@@ -1,4 +1,5 @@
 import AppKit
+import MurmurUI
 import SwiftUI
 
 /// A note's text, styled as you type.
@@ -91,10 +92,7 @@ struct MarkdownEditor: NSViewRepresentable {
         }
 
         private func style(line: String, at range: NSRange, in storage: NSTextStorage) {
-            let heading: [(marker: String, size: CGFloat, weight: NSFont.Weight)] = [
-                ("### ", 16, .semibold), ("## ", 20, .semibold), ("# ", 26, .bold),
-            ]
-            for level in heading where line.hasPrefix(level.marker) {
+            if let level = MarkdownSyntax.heading(of: line) {
                 let markerLength = (level.marker as NSString).length
                 storage.addAttributes(
                     [.font: NSFont.systemFont(ofSize: level.size, weight: level.weight)],
@@ -107,12 +105,12 @@ struct MarkdownEditor: NSViewRepresentable {
                     range: NSRange(location: range.location, length: markerLength))
                 return
             }
+            if MarkdownSyntax.isQuote(line) {
 
-            if line.hasPrefix("> ") {
                 storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor], range: range)
                 return
             }
-            if line.hasPrefix("- ") || line.hasPrefix("* ") {
+            if MarkdownSyntax.isBullet(line) {
                 storage.addAttributes(
                     [.foregroundColor: NSColor.tertiaryLabelColor],
                     range: NSRange(location: range.location, length: 2))
@@ -152,15 +150,11 @@ struct MarkdownEditor: NSViewRepresentable {
         /// open a menu mid-word.
         private func offerBlocksIfSlashTyped() {
             guard let textView else { return }
-            let text = textView.string as NSString
-            let caret = textView.selectedRange().location
-            guard caret > 0, caret <= text.length else { return }
-            guard text.substring(with: NSRange(location: caret - 1, length: 1)) == "/" else { return }
-            if caret > 1 {
-                let before = text.substring(with: NSRange(location: caret - 2, length: 1))
-                guard before == "\n" || before == " " else { return }
-            }
-            showBlockMenu(replacing: NSRange(location: caret - 1, length: 1))
+            guard MarkdownSyntax.opensBlockMenu(in: textView.string,
+                                                caret: textView.selectedRange().location)
+            else { return }
+            showBlockMenu(
+                replacing: NSRange(location: textView.selectedRange().location - 1, length: 1))
         }
 
         private func showBlockMenu(replacing slash: NSRange) {
@@ -213,24 +207,4 @@ struct MarkdownEditor: NSViewRepresentable {
             }
         }
     }
-}
-
-/// What the slash menu offers. Each one is the Markdown a line starts with.
-struct MarkdownBlock: Sendable {
-    let name: String
-    let prefix: String
-    let symbol: String
-
-    static let all: [MarkdownBlock] = [
-        MarkdownBlock(name: "Text", prefix: "", symbol: "textformat"),
-        MarkdownBlock(name: "Heading 1", prefix: "# ", symbol: "textformat.size.larger"),
-        MarkdownBlock(name: "Heading 2", prefix: "## ", symbol: "textformat.size"),
-        MarkdownBlock(name: "Heading 3", prefix: "### ", symbol: "textformat.size.smaller"),
-        MarkdownBlock(name: "Bulleted list", prefix: "- ", symbol: "list.bullet"),
-        MarkdownBlock(name: "Numbered list", prefix: "1. ", symbol: "list.number"),
-        MarkdownBlock(name: "To-do", prefix: "- [ ] ", symbol: "checklist"),
-        MarkdownBlock(name: "Quote", prefix: "> ", symbol: "text.quote"),
-        MarkdownBlock(name: "Divider", prefix: "---\n", symbol: "minus"),
-        MarkdownBlock(name: "Code", prefix: "```\n", symbol: "chevron.left.forwardslash.chevron.right"),
-    ]
 }
