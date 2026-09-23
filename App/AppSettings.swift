@@ -15,7 +15,7 @@ import Vault
 @MainActor
 final class AppSettings: ObservableObject {
     @Published var document: MurmurSettings {
-        didSet { try? store.save(document) }
+        didSet { Log.attempt("settings.save") { try store.save(document) } }
     }
 
     /// The note templates, read from the vault rather than from this document.
@@ -38,7 +38,10 @@ final class AppSettings: ObservableObject {
         let store = TemplateStore(root: vaultRoot)
         let existing = document.noteTemplates
         Task {
-            try? await store.seedIfMissing(with: existing.isEmpty ? NoteTemplate.defaults : existing)
+            await Log.attempt("templates.seed") {
+                try await store.seedIfMissing(
+                    with: existing.isEmpty ? NoteTemplate.defaults : existing)
+            }
             templates = await store.list()
         }
     }
@@ -46,7 +49,9 @@ final class AppSettings: ObservableObject {
     func saveTemplate(_ template: NoteTemplate) {
         let store = TemplateStore(root: vaultRoot)
         Task {
-            try? await store.save(template)
+            await Log.attempt("template.save", ["name": template.name]) {
+                try await store.save(template)
+            }
             templates = await store.list()
         }
     }
@@ -54,7 +59,9 @@ final class AppSettings: ObservableObject {
     func deleteTemplate(_ template: NoteTemplate) {
         let store = TemplateStore(root: vaultRoot)
         Task {
-            try? await store.delete(template)
+            await Log.attempt("template.delete", ["name": template.name]) {
+                try await store.delete(template)
+            }
             templates = await store.list()
         }
     }

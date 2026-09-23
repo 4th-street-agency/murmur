@@ -86,7 +86,9 @@ struct MarkdownEditor: UIViewRepresentable {
 
         func textViewDidChange(_ view: UITextView) {
             parent.text = view.text
-            restyle()
+            // Only the lines that changed. See the Mac's editor: the whole note on every
+            // keystroke is most of a frame once the note is long.
+            restyle(edited: view.textStorage.editedRange)
             reportBlock()
         }
 
@@ -94,9 +96,9 @@ struct MarkdownEditor: UIViewRepresentable {
             reportBlock()
         }
 
-        func restyle() {
+        func restyle(edited: NSRange? = nil) {
             guard let view = textView else { return }
-            MarkdownStyler.apply(to: view.textStorage, baseFont: parent.font)
+            MarkdownStyler.apply(to: view.textStorage, baseFont: parent.font, edited: edited)
             // In step with the styling, always. These two disagreeing is the one failure
             // that reads as lost text: a hidden marker with nothing drawn over it.
             view.decorationView.decorations = MarkdownStyler.decorations(in: view.text)
@@ -118,10 +120,10 @@ struct MarkdownEditor: UIViewRepresentable {
             guard let view = textView else { return }
             guard let edit = MarkdownEditing.applying(
                 block, to: view.text, caret: view.selectedRange.location) else { return }
-            view.textStorage.replaceCharacters(in: edit.range, with: edit.replacement)
-            view.selectedRange = NSRange(location: edit.caret, length: 0)
+            // Through the view, not the storage, so undo has the change.
+            view.apply(edit)
             parent.text = view.text
-            restyle()
+            restyle(edited: edit.range)
             reportBlock()
         }
 
@@ -132,11 +134,9 @@ struct MarkdownEditor: UIViewRepresentable {
         func toggleBox(at location: Int) {
             guard let view = textView else { return }
             guard let edit = MarkdownEditing.toggledBox(in: view.text, at: location) else { return }
-            let selection = view.selectedRange
-            view.textStorage.replaceCharacters(in: edit.range, with: edit.replacement)
-            view.selectedRange = selection
+            view.apply(edit, keepingSelection: true)
             parent.text = view.text
-            restyle()
+            restyle(edited: edit.range)
         }
     }
 }

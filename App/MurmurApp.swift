@@ -162,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
     @Published var pausesMedia: Bool {
         didSet {
             stored.pausesMediaDuringDictation = pausesMedia
-            try? store.save(stored)
+            Log.attempt("settings.save") { try store.save(stored) }
         }
     }
 
@@ -182,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
                 VocabularyEntry(spoken: "four th street", written: "4th Street"),
                 VocabularyEntry(spoken: "parakeet", written: "Parakeet"),
             ]
-            try? store.save(loaded)
+            Log.attempt("settings.seed") { try store.save(loaded) }
         }
 
         self.store = store

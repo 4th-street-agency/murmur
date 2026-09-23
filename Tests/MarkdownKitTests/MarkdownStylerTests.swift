@@ -89,14 +89,17 @@ private func font(of storage: NSTextStorage, at index: Int) -> PlatformFont? {
     let block = MarkdownBlock.all.first { $0.name == "Heading 2" }!
     let result = MarkdownEditing.replacement(for: block, slashAt: 6, caret: 9, length: 9)
     #expect(result?.range == NSRange(location: 6, length: 3))
-    #expect(result?.text == "## ")
+    #expect(result?.replacement == "## ")
+    // The caret lands after the prefix, not back at the slash.
+    #expect(result?.caret == 9)
 }
 
 @Test func pickingTextRemovesTheSlashAndAddsNothing() {
     let block = MarkdownBlock.all.first { $0.name == "Text" }!
     let result = MarkdownEditing.replacement(for: block, slashAt: 0, caret: 1, length: 1)
     #expect(result?.range == NSRange(location: 0, length: 1))
-    #expect(result?.text == "")
+    #expect(result?.replacement == "")
+    #expect(result?.caret == 0)
 }
 
 @Test func nonsensicalPositionsAreRefusedRatherThanClamped() {
@@ -179,4 +182,59 @@ private func isHidden(_ storage: NSTextStorage, at index: Int) -> Bool {
 
 @Test func aNoteWithNothingToDrawAsksForNothing() {
     #expect(MarkdownStyler.decorations(in: "# Heading\nbody\n- plain").isEmpty)
+}
+
+@Test func everyKindOfDividerIsBothHiddenAndDrawn() {
+    // The fast scan that finds decorations gates on the line's first character, and the
+    // rule that hides a divider does not. If those two ever disagree, the dashes go
+    // invisible with no rule drawn over them, which reads as a line of the note vanishing.
+    for mark in ["---", "***", "___", "- - -", "*****"] {
+        let text = "above\n\(mark)\nbelow"
+        let storage = styled(text)
+        let hiddenStart = 6
+        #expect(isHidden(storage, at: hiddenStart), "\(mark) was not hidden")
+        #expect(MarkdownStyler.decorations(in: text) == [
+            .rule(NSRange(location: hiddenStart, length: (mark as NSString).length)),
+        ], "\(mark) was hidden with nothing drawn over it")
+    }
+}
+
+@Test func anAsteriskTodoIsFoundByTheFastScanToo() {
+    let text = "* [ ] a task"
+    #expect(MarkdownStyler.decorations(in: text)
+        == [.checkbox(NSRange(location: 0, length: 5), isDone: false)])
+}
+
+@Test func anIndentedDividerIsStillFound() {
+    // The scan skips leading spaces before it decides, because CommonMark allows them.
+    let text = "  ---"
+    #expect(MarkdownStyler.decorations(in: text)
+        == [.rule(NSRange(location: 0, length: 5))])
+}
+
+@Test func nothingIsHiddenThatTheScanWouldNotFind() {
+    // The property behind all of the above, over a note with one of everything.
+    let text = """
+    # Heading
+    - [ ] one
+    * [x] two
+    ---
+    ***
+    ___
+    - - -
+      ---
+    - plain
+    > quoted
+    words
+    """
+    let storage = styled(text)
+    let covered = MarkdownStyler.decorations(in: text).reduce(into: IndexSet()) { set, decoration in
+        switch decoration {
+        case let .checkbox(range, _): set.insert(integersIn: Range(range)!)
+        case let .rule(range): set.insert(integersIn: Range(range)!)
+        }
+    }
+    for index in 0..<(text as NSString).length where isHidden(storage, at: index) {
+        #expect(covered.contains(index), "character \(index) is hidden and undrawn")
+    }
 }

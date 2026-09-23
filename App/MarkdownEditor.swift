@@ -87,7 +87,9 @@ struct MarkdownEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let textView else { return }
             parent.text = textView.string
-            restyle()
+            // Only the lines that changed. Restyling the whole note on every keystroke
+            // measured 11ms in a 600 line note, which is most of a frame.
+            restyle(edited: textView.textStorage?.editedRange)
             if menu.isShowing { updateMenuQuery() } else { offerBlocksIfSlashTyped() }
         }
 
@@ -136,9 +138,9 @@ struct MarkdownEditor: NSViewRepresentable {
         /// Whole-document rather than incremental: a note is a few thousand characters,
         /// styling it takes well under a frame, and an incremental version has to work out
         /// which lines a paste or an undo touched, which is where the bugs live.
-        func restyle() {
+        func restyle(edited: NSRange? = nil) {
             guard let storage = textView?.textStorage else { return }
-            MarkdownStyler.apply(to: storage, baseFont: parent.font)
+            MarkdownStyler.apply(to: storage, baseFont: parent.font, edited: edited)
             // In step with the styling, always. These two disagreeing is the one failure
             // that reads as lost text: a hidden marker with nothing drawn over it.
             decorations?.decorations = MarkdownStyler.decorations(in: storage.string)
@@ -149,16 +151,14 @@ struct MarkdownEditor: NSViewRepresentable {
         /// Through the text storage rather than by rewriting the whole string, so undo
         /// still has one character to put back and the caret does not move.
         func toggleBox(at location: Int) {
-            guard let textView, let storage = textView.textStorage else { return }
+            guard let textView else { return }
             guard let edit = MarkdownEditing.toggledBox(in: textView.string, at: location) else {
                 Log.failure("todo.toggle.missed", ["location": "\(location)"])
                 return
             }
-            let selection = textView.selectedRange()
-            storage.replaceCharacters(in: edit.range, with: edit.replacement)
-            textView.setSelectedRange(selection)
+            textView.apply(edit, keepingSelection: true)
             parent.text = textView.string
-            restyle()
+            restyle(edited: edit.range)
         }
 
         // MARK: - The slash menu
@@ -223,7 +223,7 @@ struct MarkdownEditor: NSViewRepresentable {
 
         /// Replaces the slash and everything typed after it with the block's Markdown.
         private func insert(_ block: MarkdownBlock) {
-            guard let textView, let storage = textView.textStorage else { return }
+            guard let textView else { return }
             menu.hide()
             guard let edit = MarkdownEditing.replacement(
                 for: block,
@@ -234,11 +234,11 @@ struct MarkdownEditor: NSViewRepresentable {
                 Log.failure("slash.insert.refused", ["block": block.name])
                 return
             }
-            storage.replaceCharacters(in: edit.range, with: edit.text)
-            textView.setSelectedRange(
-                NSRange(location: edit.range.location + (edit.text as NSString).length, length: 0))
+            // Through the view, not the storage. A heading picked from the menu has to be
+            // something Command Z can take back on its own.
+            textView.apply(edit)
             parent.text = textView.string
-            restyle()
+            restyle(edited: edit.range)
         }
     }
 }

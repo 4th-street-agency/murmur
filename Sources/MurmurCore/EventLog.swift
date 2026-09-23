@@ -37,6 +37,46 @@ public enum Log {
         logger.error("\(line(name, detail), privacy: .public)")
     }
 
+    /// Runs something that writes, and says so in the log when it fails.
+    ///
+    /// The shape `try?` has, without the silence. A swallowed write is a preference that
+    /// does not stick or a template that quietly vanishes, and the first anyone hears of it
+    /// is weeks later with nothing to look at. Returns nil on failure, so a caller that
+    /// genuinely has nothing to do about it still reads as short as it did before.
+    public static func attempt<T>(
+        _ name: String, _ detail: [String: String] = [:], _ work: () throws -> T
+    ) -> T? {
+        do {
+            return try work()
+        } catch {
+            failure(name, detail.merging(["error": error.localizedDescription]) { existing, _ in
+                existing
+            })
+            return nil
+        }
+    }
+
+    /// The same, for work that has to be awaited.
+    ///
+    /// `isolation` keeps the work in the caller's actor rather than hopping off it. Without
+    /// it the compiler has to assume the closure crosses isolation, and every call site
+    /// that touches a main-actor object is a data race it will not allow.
+    @discardableResult
+    public static func attempt<T>(
+        _ name: String, _ detail: [String: String] = [:],
+        isolation: isolated (any Actor)? = #isolation,
+        _ work: () async throws -> sending T
+    ) async -> sending T? {
+        do {
+            return try await work()
+        } catch {
+            failure(name, detail.merging(["error": error.localizedDescription]) { existing, _ in
+                existing
+            })
+            return nil
+        }
+    }
+
     private static func line(_ name: String, _ detail: [String: String]) -> String {
         guard !detail.isEmpty else { return name }
         let pairs = detail.keys.sorted().map { "\($0)=\(detail[$0] ?? "")" }

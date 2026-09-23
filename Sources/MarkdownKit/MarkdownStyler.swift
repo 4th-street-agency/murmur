@@ -26,17 +26,47 @@ public enum MarkdownDecoration: Sendable, Equatable {
 /// machine, and a bug that made the editor refuse every keystroke went unnoticed until
 /// someone did.
 public enum MarkdownStyler {
-    public static func apply(to storage: NSTextStorage, baseFont: PlatformFont) {
+    /// Styles the note, or just the lines an edit touched.
+    ///
+    /// `edited` is what changed; nil means everything, which is what a note being opened
+    /// needs. Passing the edit matters more than it looks: this used to restyle the whole
+    /// document on every keystroke, which measured 11ms in a 600 line note against a 16ms
+    /// frame, so a long meeting note stuttered as it was typed into.
+    ///
+    /// Restyling a subset is only safe because nothing here spans lines. Headings, quotes,
+    /// bullets, to-dos and dividers are each a property of one line, and bold and code are
+    /// matched within one. If an inline rule ever crosses a newline, this has to go back
+    /// to styling everything.
+    public static func apply(
+        to storage: NSTextStorage, baseFont: PlatformFont, edited: NSRange? = nil
+    ) {
         let text = storage.string
-        let full = NSRange(location: 0, length: (text as NSString).length)
+        let scope = edited.map { linesAround($0, in: text) }
+            ?? NSRange(location: 0, length: (text as NSString).length)
 
         storage.beginEditing()
-        storage.setAttributes([.font: baseFont, .foregroundColor: PlatformInk.label], range: full)
-        (text as NSString).enumerateSubstrings(in: full, options: .byLines) { line, range, _, _ in
+        storage.setAttributes([.font: baseFont, .foregroundColor: PlatformInk.label], range: scope)
+        (text as NSString).enumerateSubstrings(in: scope, options: .byLines) {
+            line, range, _, _ in
             guard let line else { return }
             style(line: line, at: range, in: storage, baseFont: baseFont)
         }
         storage.endEditing()
+    }
+
+    /// The whole lines an edit could have changed the look of.
+    ///
+    /// One character wider at the end before the lines are taken. Typing Return splits a
+    /// line in two and the new half inherits the old half's attributes, so without the
+    /// extra character a heading pressed at its end hands its font to the plain line below
+    /// it. Nothing is added at the front: a deletion that merges two lines leaves the
+    /// caret inside the merged line, and asking for that line's range already returns all
+    /// of it.
+    public static func linesAround(_ edited: NSRange, in text: String) -> NSRange {
+        let text = text as NSString
+        let start = max(0, min(edited.location, text.length))
+        let end = min(text.length, start + max(edited.length, 0) + 1)
+        return text.lineRange(for: NSRange(location: start, length: max(0, end - start)))
     }
 
     /// Where the editor should draw, for text the styler has hidden.
@@ -45,18 +75,52 @@ public enum MarkdownStyler {
     /// the characters that were made invisible.
     public static func decorations(in text: String) -> [MarkdownDecoration] {
         var found: [MarkdownDecoration] = []
-        let full = NSRange(location: 0, length: (text as NSString).length)
-        (text as NSString).enumerateSubstrings(in: full, options: .byLines) { line, range, _, _ in
-            guard let line else { return }
-            if MarkdownSyntax.isDivider(line) {
-                found.append(.rule(range))
-            } else if let todo = MarkdownSyntax.todo(of: line) {
-                found.append(.checkbox(
-                    NSRange(location: range.location, length: (todo.marker as NSString).length),
-                    isDone: todo.isDone))
+        let string = text as NSString
+
+        // Scanned rather than enumerated, and most lines never become a `String` at all.
+        // This runs on every keystroke over the whole note, because every offset after an
+        // edit has moved, so it has to be cheap: enumerating lines and asking each one
+        // measured 7.6ms in a long note, which is half a frame spent on the answer "no".
+        var lineStart = 0
+        var index = 0
+        for unit in text.utf16 {
+            if unit == 0x0A {
+                consider(NSRange(location: lineStart, length: index - lineStart),
+                         in: string, into: &found)
+                lineStart = index + 1
             }
+            index += 1
         }
+        consider(NSRange(location: lineStart, length: index - lineStart), in: string, into: &found)
         return found
+    }
+
+    /// Adds the decoration this line asks for, if any.
+    ///
+    /// The first character that is not a space decides whether the line is worth reading
+    /// properly. A checkbox opens with a bullet and a divider with a rule mark, so every
+    /// heading, quote and sentence in the note is dismissed without being copied out of
+    /// the storage.
+    private static func consider(
+        _ line: NSRange, in string: NSString, into found: inout [MarkdownDecoration]
+    ) {
+        guard line.length >= 3 else { return }
+        var first: unichar = 0
+        for offset in 0..<line.length {
+            let unit = string.character(at: line.location + offset)
+            if unit != 0x20 { first = unit; break }
+        }
+        // "-", "*", "_"
+        guard first == 0x2D || first == 0x2A || first == 0x5F else { return }
+
+        let content = string.substring(with: line)
+        if MarkdownSyntax.isDivider(content) {
+            found.append(.rule(line))
+        } else if let todo = MarkdownSyntax.todo(of: content) {
+            found.append(.checkbox(
+                NSRange(location: line.location, length: (todo.marker as NSString).length),
+                isDone: todo.isDone))
+        }
     }
 
     private static func style(
@@ -229,8 +293,11 @@ public enum MarkdownEditing {
     /// slash means something has already gone wrong and guessing would hide it.
     public static func replacement(
         for block: MarkdownBlock, slashAt slash: Int, caret: Int, length: Int
-    ) -> (range: NSRange, text: String)? {
+    ) -> MarkdownEdit? {
         guard slash >= 0, caret >= slash, caret <= length else { return nil }
-        return (NSRange(location: slash, length: caret - slash), block.prefix)
+        return MarkdownEdit(
+            range: NSRange(location: slash, length: caret - slash),
+            replacement: block.prefix,
+            caret: slash + (block.prefix as NSString).length)
     }
 }

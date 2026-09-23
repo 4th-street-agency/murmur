@@ -83,7 +83,9 @@ final class PhoneNotesModel: ObservableObject {
             folders = await writer.folderNames()
             // Seeded only when the folder is absent, which on a shared vault means the
             // Mac has not been here yet. A phone-first user still gets a starting set.
-            try? await library.seedIfMissing(with: NoteTemplate.defaults)
+            await Log.attempt("templates.seed") {
+                try await library.seedIfMissing(with: NoteTemplate.defaults)
+            }
             templates = await library.list()
         }
     }
