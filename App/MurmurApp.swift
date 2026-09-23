@@ -3,6 +3,7 @@ import AudioCapture
 import CalendarKit
 import Dictation
 import HotkeyEngine
+import Intelligence
 import MediaControl
 import MurmurCore
 import MurmurUI
@@ -24,6 +25,13 @@ struct MurmurApp: App {
             MainWindow(settings: settings, delegate: delegate)
         }
         .defaultSize(width: 1040, height: 660)
+        // Murmur starts in the menu bar with no window.
+        //
+        // Dictation is run by the app delegate and has never needed the window, but the
+        // window opened itself at every launch, which with launch-at-login meant a window
+        // in your face every morning for a feature that works without one. Open it from
+        // the menu bar, from Cmd-N, or by clicking the Dock icon.
+        .defaultLaunchBehavior(.suppressed)
         .commands {
             // Posted rather than called: a command lives on the scene, and the notetaker's
             // model belongs to the window's view tree, which a scene cannot reach into.
@@ -164,6 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Log.event("app.launch", ["version": Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"])
         UNUserNotificationCenter.current().delegate = self
         MeetingReminders().registerCategory()
         adoptMainWindow()
@@ -287,6 +297,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
             writer: VaultWriter(root: settings.vaultRoot),
             pill: PillPanel(),
             refinery: refinery,
+            // Off unless asked for. It costs a second, and dictation's promise is speed.
+            tidier: stored.cleansDictationWithModel == true ? FoundationModelsTidier() : nil,
             mediaPauser: SystemMediaPauser(isEnabled: { [weak self] in self?.pausesMedia ?? false }),
             contextProvider: { CGEventInjector.currentContext(blockedBundleIDs: blocked) },
             appNameProvider: {

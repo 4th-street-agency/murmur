@@ -27,6 +27,12 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
     /// Optional for the same reason `noteFolders` is: the synthesised decoder demands
     /// every non-optional key, and a settings file written before this existed has none.
     /// Nil also carries meaning, "never chosen", which is different from choosing none.
+    /// Hand each dictated take to Apple's on-device model to be tidied before it is typed.
+    ///
+    /// Optional so an older settings file still decodes. Nil means off: dictation's
+    /// promise is that the words appear quickly, and a model pass is a second of latency
+    /// the user should opt into rather than inherit.
+    public var cleansDictationWithModel: Bool?
     public var meetingCalendarIDs: [String]?
     public var remindsBeforeMeetings: Bool
     public var reminderMinutesBefore: Int
@@ -43,6 +49,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         hasCompletedSetup: Bool = false,
         noteTemplates: [NoteTemplate] = NoteTemplate.defaults,
         noteFolders: [NoteFolder]? = nil,
+        cleansDictationWithModel: Bool? = nil,
         meetingCalendarIDs: [String]? = nil,
         remindsBeforeMeetings: Bool = true,
         reminderMinutesBefore: Int = 5,
@@ -56,6 +63,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         self.hasCompletedSetup = hasCompletedSetup
         self.noteTemplates = noteTemplates
         self.noteFolders = noteFolders
+        self.cleansDictationWithModel = cleansDictationWithModel
         self.meetingCalendarIDs = meetingCalendarIDs
         self.remindsBeforeMeetings = remindsBeforeMeetings
         self.reminderMinutesBefore = reminderMinutesBefore

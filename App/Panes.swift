@@ -478,6 +478,20 @@ struct SettingsPane: View {
 
             CalendarChoice(settings: settings, meetings: meetings)
 
+            SettingsGroup(title: "Dictation clean-up") {
+                SettingsRow(
+                    title: "Tidy dictation with Apple Intelligence",
+                    detail: "Fixes punctuation, mishearings and filler before the text is typed. It runs on this Mac, and it costs about a second per take, so it is off unless you want it. Anything typed into a password field is never sent to the model.",
+                    showsDivider: false
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { settings.document.cleansDictationWithModel == true },
+                        set: { settings.document.cleansDictationWithModel = $0 }
+                    ))
+                    .toggleStyle(.switch)
+                }
+            }
+
             SettingsGroup(title: "Setup") {
                 SettingsRow(
                     title: "Run setup again",

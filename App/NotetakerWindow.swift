@@ -3,7 +3,6 @@ import CalendarKit
 import Dictation
 import Intelligence
 import MurmurCore
-import MurmurCore
 import SettingsKit
 import SpeechCore
 import SwiftUI
@@ -126,20 +125,41 @@ final class NotetakerModel: ObservableObject {
         problem = nil
     }
 
+    /// Opens a note, including the one currently being recorded.
+    ///
+    /// The old guard refused every open while recording, silently. Leaving a note mid
+    /// recording therefore made it unreachable: the back button cleared `isEditing`
+    /// without stopping the recorder, and every attempt to get back in did nothing and
+    /// said nothing, with the record button gone because it lives inside the note. The
+    /// only way out was to quit the app, which loses the take.
+    ///
+    /// Returning to the note being recorded is not the thing the guard was protecting
+    /// against. Opening a *different* one is, because the transcript would land in
+    /// whichever note happened to be open when it finished.
     func open(_ note: Note) {
-        guard !isRecording else { return }
-        self.note = note
+        if isRecording, note.id != self.note.id {
+            problem = "Stop the recording first. Its transcript belongs to \(self.note.displayTitle)."
+            Log.event("note.open.refused", ["reason": "recording", "wanted": note.displayTitle])
+            // Put the user back in the note that is actually recording, rather than
+            // leaving them on a list with a running recorder they cannot see.
+            isEditing = true
+            return
+        }
+        Log.event("note.open", ["title": note.displayTitle, "recording": "\(isRecording)"])
+        if !isRecording { self.note = note }
         startedFromMeeting = false
         isEditing = true
-        phase = .idle
+        if !isRecording { phase = .idle }
         problem = nil
     }
 
     /// Leaves the note, writing it first. Called by the back button and by closing.
+    /// Leaves the note. The recorder keeps running, and the note stays reachable.
     func closeNote() {
         autosave?.cancel()
         if note.hasContent { save() }
         isEditing = false
+        Log.event("note.close", ["recording": "\(isRecording)", "title": note.displayTitle])
     }
 
     // MARK: - Folders
@@ -227,6 +247,7 @@ final class NotetakerModel: ObservableObject {
         } catch {
             self.recorder = nil
             phase = .idle
+            Log.failure("record.start.failed", ["error": error.localizedDescription])
             problem = "Could not start recording. \(error.localizedDescription)"
         }
     }
@@ -333,6 +354,7 @@ final class NotetakerModel: ObservableObject {
                 }
                 refresh()
             } catch {
+                Log.failure("note.save.failed", ["error": error.localizedDescription])
                 problem = "Could not save. \(error.localizedDescription)"
             }
         }
@@ -382,6 +404,10 @@ private struct NoteList: View {
                 PaneHeader(title: "Notetaker") { newNoteMenu }
             }
 
+            // The record button lives inside the note, so leaving one mid recording used
+            // to hide the only way to stop it. This is the way back.
+            if model.isRecording { recordingBanner }
+
             SearchField(query: $query, placeholder: placeholder)
 
             // Folders belong to the vault, not to a search result, so the row stays put
@@ -406,6 +432,37 @@ private struct NoteList: View {
                 openFolder = name
             }
         }
+    }
+
+    /// Says a recording is running, and returns to the note it belongs to.
+    private var recordingBanner: some View {
+        Button {
+            model.open(model.note)
+        } label: {
+            HStack(spacing: 10) {
+                Circle().fill(Color.red).frame(width: 9, height: 9)
+                Text("Recording")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(model.note.displayTitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text("Back to note")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.rowRadius)
+                    .fill(Color.red.opacity(0.10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.rowRadius)
+                            .strokeBorder(Color.red.opacity(0.28), lineWidth: 1)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var newNoteMenu: some View {
@@ -1117,15 +1174,13 @@ private struct NoteDetail: View {
         case .thoughts:
             ZStack(alignment: .topLeading) {
                 if model.note.thoughts.isEmpty {
-                    Text("Write your notes here. Markdown works.")
+                    Text("Write your notes here. Type / for headings and lists.")
                         .font(.system(size: 14))
                         .foregroundStyle(.tertiary)
                         .padding(.top, 8).padding(.leading, 5)
                         .allowsHitTesting(false)
                 }
-                TextEditor(text: $model.note.thoughts)
-                    .font(.system(size: 14))
-                    .scrollContentBackground(.hidden)
+                MarkdownEditor(text: $model.note.thoughts)
             }
         case .transcript:
             if model.note.transcript.isEmpty {

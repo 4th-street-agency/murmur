@@ -92,13 +92,14 @@ final class MeetingsModel: ObservableObject {
         }) else { return }
 
         reminded.insert(due.id)
+        Log.event("reminder.shown", ["title": due.title, "hasLink": "\(due.joinURL != nil)"])
         panel.show(due) { meeting in
+            // Joins the call and nothing else. Opening a note here was presumptuous: the
+            // note is usually already open, because preparing for the meeting is what you
+            // were doing when the reminder arrived, and starting a second one on top of it
+            // is worse than doing nothing.
+            Log.event("reminder.join", ["title": meeting.title])
             if let url = meeting.joinURL { NSWorkspace.shared.open(url) }
-            NotificationCenter.default.post(
-                name: MeetingReminders.takeNotesRequested,
-                object: nil,
-                userInfo: [MeetingReminders.meetingIDKey: meeting.id]
-            )
         }
     }
 

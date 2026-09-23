@@ -31,6 +31,8 @@ public final class DictationController {
     private let writer: DictationLogging
     private let pill: (any PillPresenting)?
     private let refinery: Refinery?
+    /// Optional model pass over the refined text. Nil leaves dictation deterministic.
+    private let tidier: TextTidying?
     private let mediaPauser: (any MediaPausing)?
     private let contextProvider: @Sendable () -> InjectionContext
     private let appNameProvider: @Sendable () -> String
@@ -57,6 +59,7 @@ public final class DictationController {
         writer: DictationLogging,
         pill: (any PillPresenting)?,
         refinery: Refinery? = nil,
+        tidier: TextTidying? = nil,
         mediaPauser: (any MediaPausing)? = nil,
         contextProvider: @escaping @Sendable () -> InjectionContext,
         appNameProvider: @escaping @Sendable () -> String,
@@ -69,6 +72,7 @@ public final class DictationController {
         self.writer = writer
         self.pill = pill
         self.refinery = refinery
+        self.tidier = tidier
         self.mediaPauser = mediaPauser
         self.contextProvider = contextProvider
         self.appNameProvider = appNameProvider
@@ -190,15 +194,12 @@ public final class DictationController {
         }
 
         let transcribed = transcription.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Refinement happens before the guard reads context, so the text sent to the cursor
-        // and the text written to the vault are the same string.
-        let text = refinery?.refine(transcribed) ?? transcribed
-        let rawText = (text == transcribed) ? nil : transcribed
-        guard !text.isEmpty else {
-            pill?.show(.hidden)
-            return
-        }
 
+        // The context is read here, before any refinement or tidying, for two reasons.
+        // A model pass takes a second or more, and sampling the frontmost app after it
+        // would ask where the user is now rather than where they were speaking. And a
+        // take refused at a password field must not be handed to a language model: that
+        // would be a worse leak than the vault write the guard already prevents.
         let context = contextProvider()
 
         // Words refused for a security reason must never reach the vault. Murmur
@@ -210,6 +211,20 @@ public final class DictationController {
         if case .refuse(let r) = InjectionGuard.decide(context) { refusal = r } else { refusal = nil }
 
         let isSecurityRefusal = (refusal?.isSecurityContext == true)
+
+        // Refinement happens before the guard's text is used, so the text sent to the
+        // cursor and the text written to the vault are the same string.
+        let refined = refinery?.refine(transcribed) ?? transcribed
+        var text = refined
+        if !isSecurityRefusal, let tidier {
+            pill?.show(.transcribing)
+            text = (try? await tidier.tidy(refined)) ?? refined
+        }
+        let rawText = (text == transcribed) ? nil : transcribed
+        guard !text.isEmpty else {
+            pill?.show(.hidden)
+            return
+        }
         var take: DictationTake
         if isSecurityRefusal {
             // The factory takes no text, so the spoken words cannot reach the vault

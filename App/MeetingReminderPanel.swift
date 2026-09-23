@@ -15,7 +15,9 @@ final class MeetingReminderPanel {
 
     /// Matches the pill, so the two come from the same place on screen.
     private let bottomInset: CGFloat = 24
-    private let size = NSSize(width: 420, height: 132)
+    /// Roomier than the card. A shadow is drawn inside the window, so a window sized to
+    /// the card clips it into a hard-edged rectangle, which is the "box" around it.
+    private let size = NSSize(width: 480, height: 190)
 
     init() {
         panel = NSPanel(
@@ -123,7 +125,7 @@ private struct ReminderCard: View {
 
             VStack(spacing: 6) {
                 Button(action: join) {
-                    Text(meeting.joinURL == nil ? "Take notes" : "Join + transcribe")
+                    Text(meeting.joinURL == nil ? "Open meeting" : "Join")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color(nsColor: .windowBackgroundColor))
                         .padding(.horizontal, 16)
@@ -143,13 +145,16 @@ private struct ReminderCard: View {
         .frame(width: 400)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.regularMaterial)
+                .fill(Color(nsColor: .windowBackgroundColor))
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .strokeBorder(.quaternary, lineWidth: 1))
-                .shadow(color: .black.opacity(0.22), radius: 18, y: 6)
+                // Softer and tighter than before, and now with room around it: the old
+                // shadow was cut off by the window edge, which read as a grey rectangle
+                // behind the card rather than as a shadow under it.
+                .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
         )
-        .padding(.bottom, 8)
+        .padding(.bottom, 10)
     }
 }
 
