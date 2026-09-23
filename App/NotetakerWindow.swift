@@ -162,6 +162,46 @@ final class NotetakerModel: ObservableObject {
         Log.event("note.close", ["recording": "\(isRecording)", "title": note.displayTitle])
     }
 
+    // MARK: - Tagging
+
+    /// Adds a tag to notes, on disk.
+    func addTag(_ raw: String, to notes: [Note]) {
+        change(notes) { $0.tags = NoteTagging.adding(raw, to: $0.tags) }
+    }
+
+    /// Takes a tag off notes, on disk.
+    func removeTag(_ tag: String, from notes: [Note]) {
+        change(notes) { $0.tags = NoteTagging.removing(tag, from: $0.tags) }
+    }
+
+    /// Writes a change to several notes, keeping the one open in the editor in step.
+    ///
+    /// The editor holds its own copy of the note. Writing a tag onto the file without
+    /// telling it would work until the next autosave, which would write the editor's copy
+    /// back over the top and take the tag with it.
+    private func change(_ notes: [Note], _ edit: @escaping (inout Note) -> Void) {
+        let writer = self.writer
+        let openID = note.id
+        Task {
+            for note in notes {
+                var changed = note
+                edit(&changed)
+                guard changed != note else { continue }
+                do {
+                    let url = try await writer.save(changed)
+                    if note.id == openID {
+                        self.note = changed
+                        self.note.fileURL = url
+                    }
+                } catch {
+                    problem = "Could not save the note. \(error.localizedDescription)"
+                    Log.failure("note.change.failed", ["title": note.displayTitle])
+                }
+            }
+            refresh()
+        }
+    }
+
     // MARK: - Deleting
 
     /// Moves notes to the vault's trash folder.
@@ -445,6 +485,9 @@ private struct NoteList: View {
     @State private var selection: Set<String> = []
     @State private var selecting = false
     @State private var confirmingDelete = false
+    /// The notes a freshly typed tag will land on, or nil when nothing is being typed.
+    @State private var taggingNotes: [Note]?
+    @State private var newTag = ""
 
     var body: some View {
         PaneCanvas {
@@ -515,10 +558,84 @@ private struct NoteList: View {
             Text("They move to a trash folder inside your vault, so you can get them back "
                 + "in Finder.")
         }
+        .alert(
+            "Add tag",
+            isPresented: Binding(get: { taggingNotes != nil }, set: { if !$0 { taggingNotes = nil } })
+        ) {
+            TextField("acme", text: $newTag)
+            Button("Cancel", role: .cancel) { newTag = "" }
+            Button("Add") {
+                if let notes = taggingNotes { model.addTag(newTag, to: notes) }
+                newTag = ""
+                taggingNotes = nil
+            }
+        } message: {
+            Text("Several at once with commas. Tags are written into the note's own file.")
+        }
     }
 
     /// The notes the ticks name, in the order the list has them.
     private var chosen: [Note] { NoteSelection.notes(for: selection, in: visible) }
+
+    /// What a right-click acts on: the whole selection when the row is part of it, and
+    /// otherwise just the row. Right-clicking a row outside the selection acting on the
+    /// selection instead is how a menu deletes the wrong notes.
+    private func targets(for note: Note) -> [Note] {
+        selecting && selection.contains(note.id) && chosen.count > 1 ? chosen : [note]
+    }
+
+    /// Everything that can be done to a note without opening it.
+    @ViewBuilder private func rowActions(for note: Note) -> some View {
+        let notes = targets(for: note)
+        let subject = notes.count == 1
+            ? note.displayTitle
+            : NoteSelection.noteCount(notes.count)
+
+        if !selecting {
+            Button("Open") { model.open(note) }
+            Divider()
+        }
+
+        Menu("Move to") {
+            Button("No folder") { move(notes, to: nil) }
+            if !model.folders.isEmpty { Divider() }
+            ForEach(model.folders, id: \.self) { folder in
+                Button(folder) { move(notes, to: folder) }
+            }
+        }
+
+        Menu("Add tag") {
+            Button("New tag\u{2026}") { taggingNotes = notes }
+            let offered = NoteTagging.inUse(across: model.notes)
+            if !offered.isEmpty { Divider() }
+            ForEach(offered, id: \.self) { tag in
+                Button("#\(tag)") { model.addTag(tag, to: notes) }
+            }
+        }
+
+        // Only what is actually on these notes, so the menu never offers to take off a
+        // tag none of them carry.
+        let carried = NoteTagging.inUse(across: notes)
+        if !carried.isEmpty {
+            Menu("Remove tag") {
+                ForEach(carried, id: \.self) { tag in
+                    Button("#\(tag)") { model.removeTag(tag, from: notes) }
+                }
+            }
+        }
+
+        Divider()
+
+        Button("Delete \(subject)", systemImage: "trash", role: .destructive) {
+            model.delete(notes)
+            if notes.count > 1 { stopSelecting() }
+        }
+    }
+
+    private func move(_ notes: [Note], to folder: String?) {
+        for note in notes { model.move(note, to: folder) }
+        if notes.count > 1 { stopSelecting() }
+    }
 
     private func stopSelecting() {
         selecting = false
@@ -732,7 +849,7 @@ private struct NoteList: View {
                                         selection.insert(note.id)
                                     }
                                 },
-                                delete: { model.delete([note]) })
+                                actions: { rowActions(for: note) })
                             if index < notes.count - 1 {
                                 Rectangle().fill(Theme.hairline).frame(height: 1)
                             }
@@ -1117,7 +1234,7 @@ private struct NewFolderSheet: View {
     }
 }
 
-private struct NoteRow: View {
+private struct NoteRow<Actions: View>: View {
     let note: Note
     let showsFolder: Bool
     /// Ticking rows rather than opening them. The row keeps its shape either way, so the
@@ -1125,7 +1242,9 @@ private struct NoteRow: View {
     var isSelecting = false
     var isSelected = false
     let open: () -> Void
-    let delete: () -> Void
+    /// What right-clicking this row offers. Built by the list, which is what knows the
+    /// folders, the tags in use, and whether several rows are ticked.
+    @ViewBuilder var actions: () -> Actions
 
     var body: some View {
         Button(action: open) {
@@ -1163,9 +1282,7 @@ private struct NoteRow: View {
         // it is not offered as something that can be picked up. Nor is anything while rows
         // are being ticked: a drag then would be aiming at a folder with a full hand.
         .modifier(DraggableNote(note: isSelecting ? nil : note))
-        .contextMenu {
-            Button("Delete", systemImage: "trash", role: .destructive, action: delete)
-        }
+        .contextMenu { actions() }
     }
 
     /// A tick while choosing, and what the note is otherwise.
@@ -1322,13 +1439,8 @@ private struct NoteDetail: View {
     }
 
     private func addTag() {
-        let wanted = NoteWriter.tags(from: newTag)
+        model.note.tags = NoteTagging.adding(newTag, to: model.note.tags)
         newTag = ""
-        for tag in wanted where !model.note.tags.contains(where: {
-            $0.caseInsensitiveCompare(tag) == .orderedSame
-        }) {
-            model.note.tags.append(tag)
-        }
     }
 
     /// A failure, said once, and dismissible. This is the one thing the old footer status
