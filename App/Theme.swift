@@ -75,6 +75,30 @@ struct PrimaryPill: ButtonStyle {
     }
 }
 
+/// The same pill, outlined rather than filled.
+///
+/// For the action beside a primary one. Same height, same radius, same padding, so the two
+/// sit on a line together without one of them looking like a mistake; only the weight of
+/// the ink says which is which.
+struct SecondaryPill: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(Color.primary.opacity(configuration.isPressed ? 0.55 : 0.85))
+            .padding(.horizontal, 22)
+            .padding(.vertical, 12)
+            .background(
+                Capsule()
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.06 : 0))
+                    // Its own border rather than `Theme.hairline`, which is drawn to
+                    // separate rows inside a panel and is too faint to read as the edge of
+                    // a control sitting next to a solid black one.
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.22), lineWidth: 1))
+            )
+            .contentShape(Capsule())
+    }
+}
+
 /// Rounds only the corners that face into the layout.
 ///
 /// A corner that meets the window's own rounded edge is left square: two curves of

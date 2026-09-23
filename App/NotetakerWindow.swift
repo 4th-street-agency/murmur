@@ -646,14 +646,14 @@ private struct NoteList: View {
     @ViewBuilder private var headerActions: some View {
         if selecting {
             Button("Done") { stopSelecting() }
-                .buttonStyle(PrimaryPill())
+                .buttonStyle(SecondaryPill())
                 .keyboardShortcut(.escape, modifiers: [])
                 .fixedSize()
         } else {
             HStack(spacing: 8) {
                 if !visible.isEmpty {
                     Button("Select") { selecting = true }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(SecondaryPill())
                         .help("Choose several notes to delete")
                         .fixedSize()
                 }
@@ -849,6 +849,7 @@ private struct NoteList: View {
                                         selection.insert(note.id)
                                     }
                                 },
+                                delete: { model.delete([note]) },
                                 actions: { rowActions(for: note) })
                             if index < notes.count - 1 {
                                 Rectangle().fill(Theme.hairline).frame(height: 1)
@@ -1242,9 +1243,12 @@ private struct NoteRow<Actions: View>: View {
     var isSelecting = false
     var isSelected = false
     let open: () -> Void
+    let delete: () -> Void
     /// What right-clicking this row offers. Built by the list, which is what knows the
     /// folders, the tags in use, and whether several rows are ticked.
     @ViewBuilder var actions: () -> Actions
+
+    @State private var hovering = false
 
     var body: some View {
         Button(action: open) {
@@ -1283,12 +1287,46 @@ private struct NoteRow<Actions: View>: View {
         // are being ticked: a drag then would be aiming at a folder with a full hand.
         .modifier(DraggableNote(note: isSelecting ? nil : note))
         .contextMenu { actions() }
+        // On top of the row rather than inside it. A button nested in another button's
+        // label does not get the click on macOS; an overlay is a sibling in the z-order
+        // and takes it before the row does.
+        .overlay(alignment: .trailing) {
+            if hovering, !isSelecting {
+                DeleteBadge(action: delete).padding(.trailing, 10)
+            }
+        }
+        .onHover { hovering = $0 }
     }
 
     /// A tick while choosing, and what the note is otherwise.
     private var symbol: String {
         guard isSelecting else { return note.transcript.isEmpty ? "doc.text" : "waveform" }
         return isSelected ? "checkmark.circle.fill" : "circle"
+    }
+}
+
+/// The small bin that appears at the end of a row under the pointer.
+///
+/// Quiet until it is pointed at, because it sits over every row in the list and a column
+/// of red would read as a warning about the notes rather than a way to remove one. It goes
+/// to the trash folder in the vault, the same as every other delete here.
+private struct DeleteBadge: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "trash")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(hovering ? Color.red : Color.secondary)
+                .frame(width: 26, height: 26)
+                .background(
+                    Circle().fill(hovering ? Color.red.opacity(0.12) : Color.primary.opacity(0.06)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Delete this note. It moves to the vault's trash folder.")
     }
 }
 
