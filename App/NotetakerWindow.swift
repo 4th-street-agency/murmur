@@ -1299,9 +1299,6 @@ private struct RecordPill: View {
                 }
                 Text(phase.label)
                     .font(.system(size: 14, weight: .medium))
-                    // Held steady so the button does not jump between widths as the
-                    // label changes under it.
-                    .frame(minWidth: 62, alignment: .leading)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
@@ -1309,6 +1306,12 @@ private struct RecordPill: View {
                 Capsule().fill(.background)
                     .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 1))
             )
+            // The pill fits its label. It used to hold a width wide enough for
+            // "Transcribing\u{2026}", which left "Start" sitting in a box with an inch of
+            // nothing after it. The width was held to stop the button jumping between
+            // phases, so the jump is animated away instead. Applied after the background
+            // so the capsule resizes with the label rather than snapping under it.
+            .animation(.easeInOut(duration: 0.2), value: phase)
         }
         .buttonStyle(.plain)
         .disabled(!phase.acceptsPress)
