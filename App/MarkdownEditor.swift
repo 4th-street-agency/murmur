@@ -124,71 +124,8 @@ struct MarkdownEditor: NSViewRepresentable {
         /// styling it takes well under a frame, and an incremental version has to work out
         /// which lines a paste or an undo touched, which is where the bugs live.
         func restyle() {
-            guard let textView, let storage = textView.textStorage else { return }
-            let text = storage.string
-            let full = NSRange(location: 0, length: (text as NSString).length)
-
-            storage.beginEditing()
-            storage.setAttributes(
-                [.font: parent.font, .foregroundColor: NSColor.labelColor], range: full)
-
-            (text as NSString).enumerateSubstrings(in: full, options: .byLines) {
-                line, lineRange, _, _ in
-                guard let line else { return }
-                self.style(line: line, at: lineRange, in: storage)
-            }
-            storage.endEditing()
-        }
-
-        private func style(line: String, at range: NSRange, in storage: NSTextStorage) {
-            if let level = MarkdownSyntax.heading(of: line) {
-                let markerLength = (level.marker as NSString).length
-                storage.addAttributes(
-                    [.font: NSFont.systemFont(ofSize: level.size, weight: level.weight)],
-                    range: range)
-                // The marker stays in the text but steps out of the way, so the line
-                // reads as a heading while remaining editable Markdown.
-                storage.addAttributes(
-                    [.foregroundColor: NSColor.tertiaryLabelColor,
-                     .font: NSFont.systemFont(ofSize: level.size * 0.7, weight: .regular)],
-                    range: NSRange(location: range.location, length: markerLength))
-                return
-            }
-            if MarkdownSyntax.isQuote(line) {
-
-                storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor], range: range)
-                return
-            }
-            if MarkdownSyntax.isBullet(line) {
-                storage.addAttributes(
-                    [.foregroundColor: NSColor.tertiaryLabelColor],
-                    range: NSRange(location: range.location, length: 2))
-            }
-            inline(in: line, at: range, storage: storage)
-        }
-
-        /// Bold, italic and code, without a Markdown parser.
-        ///
-        /// Paired markers on one line only. A full parser would also have to decide what
-        /// half-typed emphasis means, and the answer while someone is typing is "nothing
-        /// yet", which is exactly what not matching gives.
-        private func inline(in line: String, at range: NSRange, storage: NSTextStorage) {
-            let patterns: [(String, (NSRange) -> [NSAttributedString.Key: Any])] = [
-                ("\\*\\*(.+?)\\*\\*", { _ in [.font: NSFont.boldSystemFont(ofSize: 14)] }),
-                ("`(.+?)`", { _ in
-                    [.font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
-                     .foregroundColor: NSColor.systemPink]
-                }),
-            ]
-            for (pattern, attributes) in patterns {
-                guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
-                let lineRange = NSRange(location: 0, length: (line as NSString).length)
-                for match in regex.matches(in: line, range: lineRange) {
-                    let absolute = NSRange(
-                        location: range.location + match.range.location, length: match.range.length)
-                    storage.addAttributes(attributes(absolute), range: absolute)
-                }
-            }
+            guard let storage = textView?.textStorage else { return }
+            MarkdownStyler.apply(to: storage, baseFont: parent.font)
         }
 
         // MARK: - The slash menu
@@ -254,18 +191,19 @@ struct MarkdownEditor: NSViewRepresentable {
         /// Replaces the slash and everything typed after it with the block's Markdown.
         private func insert(_ block: MarkdownBlock) {
             guard let textView, let storage = textView.textStorage else { return }
-            let caret = textView.selectedRange().location
-            let start = menu.slashRange.location
-            let length = max(caret - start, 0)
-            guard start + length <= (textView.string as NSString).length else {
-                menu.hide()
+            menu.hide()
+            guard let edit = MarkdownEditing.replacement(
+                for: block,
+                slashAt: menu.slashRange.location,
+                caret: textView.selectedRange().location,
+                length: (textView.string as NSString).length
+            ) else {
+                Log.failure("slash.insert.refused", ["block": block.name])
                 return
             }
-            menu.hide()
-            storage.replaceCharacters(
-                in: NSRange(location: start, length: length), with: block.prefix)
+            storage.replaceCharacters(in: edit.range, with: edit.text)
             textView.setSelectedRange(
-                NSRange(location: start + (block.prefix as NSString).length, length: 0))
+                NSRange(location: edit.range.location + (edit.text as NSString).length, length: 0))
             parent.text = textView.string
             restyle()
         }
