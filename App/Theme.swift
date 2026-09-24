@@ -62,14 +62,22 @@ enum Theme {
 /// user reaches for without reading, so it is worth more room than its label needs. The
 /// whole capsule is the target, not just the glyphs inside it.
 struct PrimaryPill: ButtonStyle {
+    /// A disabled button has to look disabled.
+    ///
+    /// A `ButtonStyle` draws the same thing either way unless it asks. This one did not,
+    /// so a button that could not be pressed looked exactly like one that could, and
+    /// pressing it did nothing with nothing to explain why.
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+            .foregroundStyle(Color(nsColor: .windowBackgroundColor).opacity(isEnabled ? 1 : 0.6))
             .padding(.horizontal, 22)
             .padding(.vertical, 12)
             .background(
-                Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.78 : 1))
+                Capsule().fill(Color.primary.opacity(
+                    !isEnabled ? 0.28 : (configuration.isPressed ? 0.78 : 1)))
             )
             .contentShape(Capsule())
     }
@@ -81,10 +89,13 @@ struct PrimaryPill: ButtonStyle {
 /// sit on a line together without one of them looking like a mistake; only the weight of
 /// the ink says which is which.
 struct SecondaryPill: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(Color.primary.opacity(configuration.isPressed ? 0.55 : 0.85))
+            .foregroundStyle(Color.primary.opacity(
+                !isEnabled ? 0.35 : (configuration.isPressed ? 0.55 : 0.85)))
             .padding(.horizontal, 22)
             .padding(.vertical, 12)
             .background(

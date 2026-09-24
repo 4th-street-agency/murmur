@@ -409,7 +409,17 @@ final class NotetakerModel: ObservableObject {
 
     /// Writes the deliverable from the thoughts and the transcript together.
     func generateSummary() {
-        guard canSummarise else { return }
+        guard canSummarise else {
+            // A press that does nothing has to leave a reason behind. This is the one
+            // path where the button is on screen and the app declines silently.
+            Log.failure("summary.refused", [
+                "busy": "\(isSummarising)",
+                "unavailable": summariserUnavailableReason ?? "-",
+                "thoughts": "\(note.thoughts.count)",
+                "transcript": "\(note.transcript.count)",
+            ])
+            return
+        }
         Log.event("summary.begin", [
             "thoughts": "\(note.thoughts.count)", "transcript": "\(note.transcript.count)",
         ])
@@ -1592,6 +1602,12 @@ private struct NoteDetail: View {
     }
 
     @ViewBuilder private var summaryTab: some View {
+        let _ = Log.event("summary.tab", [
+            "checked": "\(model.hasCheckedSummariser)",
+            "unavailable": model.summariserUnavailableReason ?? "-",
+            "summary": "\(model.note.summary.count)",
+            "canSummarise": "\(model.canSummarise)",
+        ])
         if !model.hasCheckedSummariser {
             Text("Checking…").font(.callout).foregroundStyle(.tertiary).padding(.top, 8)
         } else if let reason = model.summariserUnavailableReason {
