@@ -263,6 +263,22 @@ public enum MarkdownEditing {
             caret: lineWithBreak.location + wantedLength + offset)
     }
 
+    /// What an edit touched, worked out from what a text view can actually be asked.
+    ///
+    /// Not `NSTextStorage.editedRange`. That reads `NSNotFound` by the time the delegate's
+    /// `textDidChange` runs, and a range starting at `NSNotFound` clamps to the end of the
+    /// note, so the styler restyled the last line on every keystroke and never the line
+    /// being typed on. Typing `# ` in front of a word did nothing at all until the note was
+    /// closed and opened again.
+    ///
+    /// The caret and the two lengths are enough: whatever was inserted ends at the caret,
+    /// and a deletion leaves the caret on the line the deletion merged.
+    public static func edited(caret: Int, lengthBefore: Int, lengthAfter: Int) -> NSRange {
+        let inserted = max(0, lengthAfter - lengthBefore)
+        let location = max(0, min(caret - inserted, lengthAfter))
+        return NSRange(location: location, length: min(inserted, lengthAfter - location))
+    }
+
     /// Ticking or unticking the box on the line at `location`.
     ///
     /// Nil when that line has no box, so a tap that lands nowhere changes nothing rather

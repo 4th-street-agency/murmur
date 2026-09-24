@@ -173,3 +173,103 @@ private func typed(into text: String, _ insert: String, at caret: Int) -> (incre
     }
     #expect(best < 12, "the decorations took \(String(format: "%.2f", best))ms")
 }
+
+// MARK: - Restyling the line that was actually typed on
+
+/// Types text one character at a time the way the editor's delegate does: work out the
+/// edited range from the caret and the length, then restyle around it.
+@MainActor
+private func typing(_ typed: String, into text: String, at start: Int) -> NSTextStorage {
+    let storage = NSTextStorage(string: text)
+    MarkdownStyler.apply(to: storage, baseFont: font)
+    var caret = start
+    var before = storage.length
+    for character in typed {
+        storage.replaceCharacters(in: NSRange(location: caret, length: 0), with: String(character))
+        caret += 1
+        let edited = MarkdownEditing.edited(
+            caret: caret, lengthBefore: before, lengthAfter: storage.length)
+        before = storage.length
+        MarkdownStyler.apply(to: storage, baseFont: font, edited: edited)
+    }
+    return storage
+}
+
+@MainActor
+private func size(_ storage: NSTextStorage, of word: String) -> CGFloat {
+    let at = (storage.string as NSString).range(of: word)
+    guard at.location != NSNotFound else { return 0 }
+    return (storage.attribute(.font, at: at.location, effectiveRange: nil) as? PlatformFont)?
+        .pointSize ?? 0
+}
+
+@MainActor
+@Test func typingAHeadingMarkerMakesTheLineAHeading() {
+    // The regression this was written for: the edited range was read from the storage,
+    // which reports `NSNotFound` by then, so every keystroke restyled the end of the note
+    // and never the line being typed on. Typing "# " in front of a word did nothing at all
+    // until the note was closed and opened again.
+    let storage = typing("# ", into: "Questions\nbody text", at: 0)
+    #expect(size(storage, of: "Questions") == 26)
+}
+
+@MainActor
+@Test func typingTheSecondHashDeepensTheHeading() {
+    let storage = typing("#", into: "# Questions\nbody", at: 1)
+    #expect(size(storage, of: "Questions") == 20)
+}
+
+@MainActor
+@Test func typingALineFurtherDownStylesThatLineAndNotAnother() {
+    let storage = typing("# ", into: "first\nsecond\nthird", at: 6)
+    #expect(size(storage, of: "second") == 26)
+    #expect(size(storage, of: "first") == 14)
+    #expect(size(storage, of: "third") == 14)
+}
+
+@MainActor
+@Test func typingAWholeHeadingFromEmptyWorks() {
+    let storage = typing("# Title", into: "", at: 0)
+    #expect(size(storage, of: "Title") == 26)
+}
+
+@MainActor
+@Test func pastingSeveralCharactersAtOnceStylesTheLine() {
+    // One edit of many characters, which is what a paste is.
+    let storage = NSTextStorage(string: "Questions\nbody")
+    MarkdownStyler.apply(to: storage, baseFont: font)
+    let before = storage.length
+    storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "## ")
+    MarkdownStyler.apply(to: storage, baseFont: font, edited: MarkdownEditing.edited(
+        caret: 3, lengthBefore: before, lengthAfter: storage.length))
+    #expect(size(storage, of: "Questions") == 20)
+}
+
+@MainActor
+@Test func deletingTheMarkerTakesTheHeadingBackOff() {
+    let storage = NSTextStorage(string: "# Questions\nbody")
+    MarkdownStyler.apply(to: storage, baseFont: font)
+    let before = storage.length
+    storage.replaceCharacters(in: NSRange(location: 0, length: 2), with: "")
+    MarkdownStyler.apply(to: storage, baseFont: font, edited: MarkdownEditing.edited(
+        caret: 0, lengthBefore: before, lengthAfter: storage.length))
+    #expect(size(storage, of: "Questions") == 14)
+}
+
+@Test func anEditedRangeCoversWhatWasInserted() {
+    #expect(MarkdownEditing.edited(caret: 3, lengthBefore: 5, lengthAfter: 8)
+        == NSRange(location: 0, length: 3))
+}
+
+@Test func anEditedRangeForADeletionSitsAtTheCaret() {
+    #expect(MarkdownEditing.edited(caret: 4, lengthBefore: 9, lengthAfter: 5)
+        == NSRange(location: 4, length: 0))
+}
+
+@Test func anEditedRangeNeverReachesPastTheText() {
+    // Every caller passes this straight to `NSString`, which traps on an out of bounds
+    // range rather than returning nothing.
+    let edited = MarkdownEditing.edited(caret: 99, lengthBefore: 0, lengthAfter: 4)
+    #expect(edited.location + edited.length <= 4)
+    #expect(edited.location >= 0)
+}

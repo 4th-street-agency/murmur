@@ -72,6 +72,8 @@ struct MarkdownEditor: UIViewRepresentable {
         /// True while `updateUIView` is assigning the text, so the delegate callbacks it
         /// sets off do not write back into the state that caused them.
         var isPushingText = false
+        /// How long the note was before the edit being handled now.
+        var lengthBeforeEdit = 0
 
         init(_ parent: MarkdownEditor) { self.parent = parent }
 
@@ -86,9 +88,16 @@ struct MarkdownEditor: UIViewRepresentable {
 
         func textViewDidChange(_ view: UITextView) {
             parent.text = view.text
-            // Only the lines that changed. See the Mac's editor: the whole note on every
-            // keystroke is most of a frame once the note is long.
-            restyle(edited: view.textStorage.editedRange)
+            // Only the lines that changed, worked out from the caret and the length. See
+            // the Mac's editor: `editedRange` is `NSNotFound` by now, which restyled the
+            // end of the note instead of the line being typed on.
+            let after = (view.text as NSString).length
+            let edited = MarkdownEditing.edited(
+                caret: view.selectedRange.location,
+                lengthBefore: lengthBeforeEdit,
+                lengthAfter: after)
+            lengthBeforeEdit = after
+            restyle(edited: edited)
             reportBlock()
         }
 
@@ -98,6 +107,7 @@ struct MarkdownEditor: UIViewRepresentable {
 
         func restyle(edited: NSRange? = nil) {
             guard let view = textView else { return }
+            if edited == nil { lengthBeforeEdit = (view.text as NSString).length }
             MarkdownStyler.apply(to: view.textStorage, baseFont: parent.font, edited: edited)
             // In step with the styling, always. These two disagreeing is the one failure
             // that reads as lost text: a hidden marker with nothing drawn over it.

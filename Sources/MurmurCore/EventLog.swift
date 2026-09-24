@@ -10,7 +10,26 @@ import os
 /// Also to `os_log`, so Console shows it live while the file keeps the history.
 public enum Log {
     /// One line per event, newest last.
-    public nonisolated(unsafe) static var isEnabled = true
+    ///
+    /// Off under tests. The log lives at a fixed path in the user's Library, so a test run
+    /// writes into the same file the running app does: a suite that exercises failure paths
+    /// put "take.save.failed error=disk full" into a real log, hundreds of lines in one
+    /// millisecond, and buried the events an actual bug report needed.
+    public nonisolated(unsafe) static var isEnabled = !isTesting
+
+    /// Whether this process is a test bundle rather than the app.
+    /// Measured rather than guessed. Under SwiftPM the process is `swiftpm-testing-helper`
+    /// and the bundle path is inside the toolchain, so neither the process name alone nor a
+    /// `.xctest` suffix on an argument is enough: the bundle is named on the command line
+    /// as a path *containing* `.xctest`, ending in the executable inside it. Xcode sets the
+    /// environment variable instead.
+    static var isTesting: Bool {
+        let info = ProcessInfo.processInfo
+        if info.environment["XCTestConfigurationFilePath"] != nil { return true }
+        if info.processName == "swiftpm-testing-helper" { return true }
+        if info.processName.lowercased().contains("xctest") { return true }
+        return info.arguments.contains { $0.contains(".xctest") }
+    }
 
     private static let subsystem = "com.isaacwinters.murmur"
     private static let logger = os.Logger(subsystem: subsystem, category: "events")

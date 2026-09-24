@@ -22,9 +22,12 @@ public enum MarkdownSyntax {
     /// The trailing space is what disambiguates: "### Detail" does not start with "# ",
     /// because its second character is a hash rather than a space. Drop the space from
     /// these markers and the order becomes load-bearing immediately.
+    /// All bold. A heading that is merely a bit larger reads as emphasis rather than as a
+    /// division of the note, and the sizes here are close enough together that weight is
+    /// what actually separates them from the body.
     public static let headings: [Heading] = [
-        Heading(marker: "### ", size: 16, weight: .semibold),
-        Heading(marker: "## ", size: 20, weight: .semibold),
+        Heading(marker: "### ", size: 16, weight: .bold),
+        Heading(marker: "## ", size: 20, weight: .bold),
         Heading(marker: "# ", size: 26, weight: .bold),
     ]
 

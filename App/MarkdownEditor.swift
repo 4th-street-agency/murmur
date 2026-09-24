@@ -80,6 +80,8 @@ struct MarkdownEditor: NSViewRepresentable {
         var parent: MarkdownEditor
         weak var textView: NSTextView?
         weak var decorations: MarkdownDecorationView?
+        /// How long the note was before the edit being handled now.
+        var lengthBeforeEdit = 0
         private lazy var menu = SlashMenu { [weak self] block in self?.insert(block) }
 
         init(_ parent: MarkdownEditor) { self.parent = parent }
@@ -89,7 +91,18 @@ struct MarkdownEditor: NSViewRepresentable {
             parent.text = textView.string
             // Only the lines that changed. Restyling the whole note on every keystroke
             // measured 11ms in a 600 line note, which is most of a frame.
-            restyle(edited: textView.textStorage?.editedRange)
+            //
+            // Worked out from the caret and the length rather than read from the storage:
+            // `editedRange` is already `NSNotFound` by the time this runs, which sent every
+            // keystroke's restyle to the end of the note instead of to the line being
+            // typed on. Typing `# ` in front of a word did nothing until it was reopened.
+            let after = (textView.string as NSString).length
+            let edited = MarkdownEditing.edited(
+                caret: textView.selectedRange().location,
+                lengthBefore: lengthBeforeEdit,
+                lengthAfter: after)
+            lengthBeforeEdit = after
+            restyle(edited: edited)
             if menu.isShowing { updateMenuQuery() } else { offerBlocksIfSlashTyped() }
         }
 
@@ -140,6 +153,7 @@ struct MarkdownEditor: NSViewRepresentable {
         /// which lines a paste or an undo touched, which is where the bugs live.
         func restyle(edited: NSRange? = nil) {
             guard let storage = textView?.textStorage else { return }
+            if edited == nil { lengthBeforeEdit = storage.length }
             MarkdownStyler.apply(to: storage, baseFont: parent.font, edited: edited)
             // In step with the styling, always. These two disagreeing is the one failure
             // that reads as lost text: a hidden marker with nothing drawn over it.

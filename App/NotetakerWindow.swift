@@ -378,16 +378,41 @@ final class NotetakerModel: ObservableObject {
             && !(note.thoughts.isEmpty && note.transcript.isEmpty)
     }
 
-    /// Works out whether summaries are possible, away from any view.
+    /// Works out whether summaries are possible, away from any view and off this actor.
+    ///
+    /// `SystemLanguageModel.default.availability` is a synchronous property that can go out
+    /// to another process to answer. Reading it on the main actor, from a `.task` that runs
+    /// while the note is being laid out, stalls the window mid-draw, which is what a note
+    /// opening to a blank screen looks like from the outside.
     func checkSummariser() {
         guard !hasCheckedSummariser else { return }
         hasCheckedSummariser = true
-        summariserUnavailableReason = summarizer.unavailableReason
+        let summarizer = self.summarizer
+        Task {
+            let started = Date()
+            let reason = await Self.availability(of: summarizer)
+            Log.event("summary.checked", [
+                "ms": "\(Int(Date().timeIntervalSince(started) * 1000))",
+                "available": "\(reason == nil)",
+                "reason": reason ?? "-",
+            ])
+            summariserUnavailableReason = reason
+        }
+    }
+
+    /// Asked off the main actor, which is the whole point of it being here.
+    private nonisolated static func availability(
+        of summarizer: FoundationModelsSummarizer
+    ) async -> String? {
+        await Task.detached(priority: .userInitiated) { summarizer.unavailableReason }.value
     }
 
     /// Writes the deliverable from the thoughts and the transcript together.
     func generateSummary() {
         guard canSummarise else { return }
+        Log.event("summary.begin", [
+            "thoughts": "\(note.thoughts.count)", "transcript": "\(note.transcript.count)",
+        ])
         isSummarising = true
         phase = .summarising
         let note = self.note
