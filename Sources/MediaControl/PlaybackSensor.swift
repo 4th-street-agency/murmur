@@ -20,11 +20,28 @@ public protocol PlaybackSensing: Sendable {
 /// track playback starting and stopping.
 public struct CoreAudioPlaybackSensor: PlaybackSensing {
     /// Processes whose output is a notification chime rather than media worth pausing.
-    private let ignored: Set<String>
+    ///
+    /// Internal rather than private so a test can check what ended up in it. The list is
+    /// assembled from three sources and dropping one of them is invisible from outside.
+    let ignored: Set<String>
+
+    /// What appears because we opened a microphone, rather than because anything is
+    /// playing.
+    ///
+    /// `com.apple.CoreSpeech` is the one that was caught in the act: it starts when the
+    /// input opens and CoreAudio reports it as sending output, so the pauser saw "media"
+    /// on a silent Mac and sent the play/pause key, which starts music rather than
+    /// stopping it. Holding the dictation key played music, every time.
+    public static let partOfCapturing: Set<String> = [
+        "com.apple.CoreSpeech",
+        "com.apple.SpeechRecognitionCore",
+        "com.apple.siri.media-indexer",
+    ]
 
     public init(ignoring: Set<String> = []) {
         self.ignored = ignoring
             .union(["com.apple.PowerChime", "systemsoundserverd"])
+            .union(Self.partOfCapturing)
             .union([Bundle.main.bundleIdentifier].compactMap { $0 })
     }
 

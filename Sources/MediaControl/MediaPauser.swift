@@ -10,8 +10,18 @@ public protocol MediaKeySending: Sendable {
 /// Pauses whatever is playing for the duration of a take, and puts it back.
 @MainActor
 public protocol MediaPausing: AnyObject, Sendable {
+    /// Asks what is playing now, before anything of ours opens an input.
+    ///
+    /// Optional to implement. A pauser that samples at the moment it pauses is still
+    /// correct as long as nothing of ours has started by then, which stopped being true
+    /// when the microphone began opening during the hold threshold.
+    func noteWhatIsPlaying()
     func pauseForCapture()
     func resumeAfterCapture(routeNeedsRecovery: Bool)
+}
+
+public extension MediaPausing {
+    func noteWhatIsPlaying() {}
 }
 
 /// Posts `NX_KEYTYPE_PLAY` the way the keyboard does.
@@ -66,6 +76,17 @@ public final class SystemMediaPauser: MediaPausing {
     /// A resume that has been asked for but is waiting out `resumeDelay`.
     private var resumeTask: Task<Void, Never>?
 
+    /// What was playing before our own capture started, and when that was asked.
+    ///
+    /// The reading has to be taken before the microphone opens. Once it has, processes
+    /// that exist only because we are listening show up as sending output, and the pauser
+    /// presses play on a silent Mac. Dated so a reading left behind by a hold that never
+    /// became a take cannot be used minutes later to describe a different moment.
+    private var noted: (playing: Set<String>, at: Date)?
+
+    /// How long a reading stays worth using.
+    private static let notedWindow: TimeInterval = 5
+
     public init(
         sensor: any PlaybackSensing = CoreAudioPlaybackSensor(),
         keys: any MediaKeySending = SystemMediaKeySender(),
@@ -76,6 +97,11 @@ public final class SystemMediaPauser: MediaPausing {
         self.keys = keys
         self.resumeDelay = resumeDelay
         self.isEnabled = isEnabled
+    }
+
+    public func noteWhatIsPlaying() {
+        guard !owesResume, isEnabled() else { return }
+        noted = (sensor.bundleIDsPlayingOutput(), Date())
     }
 
     public func pauseForCapture() {
@@ -97,7 +123,8 @@ public final class SystemMediaPauser: MediaPausing {
             Log.event("media.pause.skipped", ["reason": "turned off in settings"])
             return
         }
-        let playing = sensor.bundleIDsPlayingOutput()
+        let playing = usableNote() ?? sensor.bundleIDsPlayingOutput()
+        noted = nil
         guard !playing.isEmpty else {
             Log.event("media.pause.skipped", ["reason": "nothing playing"])
             return
@@ -133,6 +160,12 @@ public final class SystemMediaPauser: MediaPausing {
             guard !Task.isCancelled else { return }
             self?.finishResume()
         }
+    }
+
+    /// The reading taken before our capture started, if it is still describing now.
+    private func usableNote() -> Set<String>? {
+        guard let noted, Date().timeIntervalSince(noted.at) < Self.notedWindow else { return nil }
+        return noted.playing
     }
 
     private func finishResume() {

@@ -98,6 +98,10 @@ public final class DictationController {
     /// will try again and surface the problem properly if it also fails.
     private func beginPreroll() async {
         guard captureStartedAt == nil, !prerolling else { return }
+        // Before the microphone opens, which is the whole point of asking here. Opening an
+        // input brings up processes that CoreAudio then reports as sending output, and the
+        // pauser reading that as media pressed play on a silent Mac.
+        mediaPauser?.noteWhatIsPlaying()
         prerolling = true
         audioStartedAt = Date()
         do {

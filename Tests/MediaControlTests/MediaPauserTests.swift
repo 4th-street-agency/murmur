@@ -210,3 +210,132 @@ struct MediaPauserTests {
         }
     }
 }
+
+// MARK: - Reading the sensor before our own capture starts
+
+/// Counts how many times it was asked.
+private final class CountingSensor: PlaybackSensing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _asked = 0
+    let playing: Set<String>
+    var asked: Int { lock.withLock { _asked } }
+
+    init(playing: Set<String>) { self.playing = playing }
+
+    func bundleIDsPlayingOutput() -> Set<String> {
+        lock.withLock { _asked += 1 }
+        return playing
+    }
+}
+
+/// A sensor whose answer changes once the microphone is open, the way the real one does.
+private final class SensorThatChangesWhenCapturing: PlaybackSensing, @unchecked Sendable {
+    var isCapturing = false
+    let whenIdle: Set<String>
+    let whenCapturing: Set<String>
+
+    init(whenIdle: Set<String>, whenCapturing: Set<String>) {
+        self.whenIdle = whenIdle
+        self.whenCapturing = whenCapturing
+    }
+
+    func bundleIDsPlayingOutput() -> Set<String> { isCapturing ? whenCapturing : whenIdle }
+}
+
+@MainActor
+private func pauser(
+    _ sensor: any PlaybackSensing, _ keys: SpyKeys, enabled: Bool = true
+) -> SystemMediaPauser {
+    SystemMediaPauser(sensor: sensor, keys: keys, resumeDelay: .zero, isEnabled: { enabled })
+}
+
+@MainActor
+@Test func nothingPlayingBeforeTheMicOpensMeansNoToggleIsSent() {
+    // The bug, exactly: a silent Mac, and a process that appears only because we started
+    // listening. Sending the play/pause key here starts music rather than stopping it.
+    let sensor = SensorThatChangesWhenCapturing(
+        whenIdle: [], whenCapturing: ["com.apple.CoreSpeech"])
+    let keys = SpyKeys()
+    let pauser = pauser(sensor, keys)
+
+    pauser.noteWhatIsPlaying()
+    sensor.isCapturing = true
+    pauser.pauseForCapture()
+
+    #expect(keys.count == 0, "pressed play on a silent Mac")
+}
+
+@MainActor
+@Test func musicPlayingBeforeTheMicOpensIsStillPaused() {
+    // The other half. The reading must not make the feature stop working.
+    let sensor = SensorThatChangesWhenCapturing(
+        whenIdle: ["com.apple.Music"], whenCapturing: ["com.apple.CoreSpeech"])
+    let keys = SpyKeys()
+    let pauser = pauser(sensor, keys)
+
+    pauser.noteWhatIsPlaying()
+    sensor.isCapturing = true
+    pauser.pauseForCapture()
+
+    #expect(keys.count == 1)
+}
+
+@MainActor
+@Test func withNoReadingItStillAsksTheSensorItself() {
+    // A take that never pre-rolled has nothing noted, and must still work.
+    let sensor = SensorThatChangesWhenCapturing(
+        whenIdle: ["com.apple.Music"], whenCapturing: ["com.apple.Music"])
+    let keys = SpyKeys()
+    pauser(sensor, keys).pauseForCapture()
+    #expect(keys.count == 1)
+}
+
+@MainActor
+@Test func aReadingIsNotUsedTwice() async {
+    // Otherwise a hold that was abandoned describes a take taken minutes later.
+    let sensor = SensorThatChangesWhenCapturing(whenIdle: ["com.apple.Music"], whenCapturing: [])
+    let keys = SpyKeys()
+    let pauser = pauser(sensor, keys)
+
+    pauser.noteWhatIsPlaying()
+    sensor.isCapturing = true
+    pauser.pauseForCapture()
+    #expect(keys.count == 1)
+
+    pauser.resumeAfterCapture(routeNeedsRecovery: false)
+    await pauser.awaitPendingResume()
+    pauser.pauseForCapture()
+    #expect(keys.count == 2, "the second take used the first take's reading")
+}
+
+@MainActor
+@Test func theSensorIsNotAskedAtAllWhileTheSettingIsOff() {
+    // Asserted on the sensor rather than on the keys, because `pauseForCapture` refuses on
+    // the same setting anyway: a test watching only the keys passes whether or not the
+    // reading is taken. This runs on every press of the hold key.
+    let sensor = CountingSensor(playing: ["com.apple.Music"])
+    let pauser = pauser(sensor, SpyKeys(), enabled: false)
+    pauser.noteWhatIsPlaying()
+    #expect(sensor.asked == 0)
+}
+
+@MainActor
+@Test func theSensorIsAskedOnceWhenTheSettingIsOn() {
+    let sensor = CountingSensor(playing: ["com.apple.Music"])
+    let pauser = pauser(sensor, SpyKeys())
+    pauser.noteWhatIsPlaying()
+    #expect(sensor.asked == 1)
+    // And the pause uses that answer rather than asking again.
+    pauser.pauseForCapture()
+    #expect(sensor.asked == 1)
+}
+
+@Test func theSensorIgnoresWhatOurOwnListeningBringsUp() {
+    // The list that actually gets subtracted, not the constant it is built from. Those
+    // were two different things and only one of them was checked.
+    let ignored = CoreAudioPlaybackSensor().ignored
+    for process in CoreAudioPlaybackSensor.partOfCapturing {
+        #expect(ignored.contains(process), "\(process) would still read as media")
+    }
+    #expect(ignored.contains("com.apple.PowerChime"))
+}
