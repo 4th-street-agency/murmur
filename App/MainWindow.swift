@@ -69,6 +69,9 @@ struct MainWindow: View {
             selection = .notetaker
             notetaker.newNote(template: .blank)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .settingsRequested)) { _ in
+            selection = .settings
+        }
     }
 
     @ViewBuilder private var detail: some View {

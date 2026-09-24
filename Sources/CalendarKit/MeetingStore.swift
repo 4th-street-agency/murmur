@@ -113,6 +113,31 @@ public actor MeetingStore {
     /// `calendarIDs` nil means every calendar, which is what a user who has never opened
     /// the setting expects. An empty set means none, which is a choice rather than an
     /// oversight and is honoured as one.
+    /// How many meetings the calendar filter is keeping off the list.
+    ///
+    /// The filter is an allowlist, so a calendar added to this Mac after the choice was
+    /// made is silently not in it. That is how a week full of meetings shows an empty
+    /// screen with nothing to say why. This counts what is being withheld so the app can
+    /// say so instead.
+    public func hiddenByFilter(
+        days: Int = 7, from now: Date = Date(), calendarIDs: Set<String>?
+    ) -> Int {
+        guard access == .granted, calendarIDs != nil else { return 0 }
+        return Self.hidden(
+            shown: upcoming(days: days, from: now, calendarIDs: calendarIDs),
+            ofAll: upcoming(days: days, from: now, calendarIDs: nil))
+    }
+
+    /// How many of `all` the list is not showing.
+    ///
+    /// Separated from the two EventKit queries so the counting can be tested. Compared by
+    /// identifier rather than by value: the same meeting read twice is two `Meeting`
+    /// values, and comparing those would report every meeting as hidden.
+    static func hidden(shown: [Meeting], ofAll all: [Meeting]) -> Int {
+        let visible = Set(shown.map(\.id))
+        return all.filter { !visible.contains($0.id) }.count
+    }
+
     public func upcoming(
         days: Int = 7, from now: Date = Date(), calendarIDs: Set<String>? = nil
     ) -> [Meeting] {

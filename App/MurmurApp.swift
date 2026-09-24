@@ -79,6 +79,8 @@ extension Notification.Name {
     /// Cmd-N, from anywhere in the app. Blank on purpose: the New note menu is where a
     /// shape is chosen, and a shortcut that opened a menu would not be a shortcut.
     static let newBlankNoteRequested = Notification.Name("murmur.newBlankNoteRequested")
+    /// Asked for from inside a pane that has found something only settings can fix.
+    static let settingsRequested = Notification.Name("murmur.settingsRequested")
 }
 
 /// The menu's contents, as a View holding the delegate with `@ObservedObject`.

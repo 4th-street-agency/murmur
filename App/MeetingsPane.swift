@@ -11,6 +11,8 @@ final class MeetingsModel: ObservableObject {
 
     /// The calendars this Mac can see, for the setting that narrows them.
     @Published private(set) var calendars: [CalendarSource] = []
+    /// How many meetings the calendar filter is keeping off this list.
+    @Published private(set) var hiddenByFilter = 0
 
     private let store = MeetingStore()
     private let reminders = MeetingReminders()
@@ -40,7 +42,13 @@ final class MeetingsModel: ObservableObject {
         Task {
             meetings = await store.upcoming(calendarIDs: ids)
             calendars = await store.calendars()
+            hiddenByFilter = await store.hiddenByFilter(calendarIDs: ids)
             isLoading = false
+            Log.event("meetings.loaded", [
+                "shown": "\(meetings.count)",
+                "hidden": "\(hiddenByFilter)",
+                "calendars": "\(ids?.count.description ?? "all") of \(calendars.count)",
+            ])
             await rescheduleReminders()
         }
     }
@@ -156,10 +164,18 @@ struct MeetingsPane: View {
     }
 
     @ViewBuilder private var granted: some View {
+        // Said before the list, and on an empty screen too. The calendar filter is an
+        // allowlist, so a calendar added to this Mac after the choice was made is silently
+        // not in it, and a week full of meetings shows as nothing scheduled with no clue
+        // why. This is the clue.
+        if model.hiddenByFilter > 0 { filterNotice }
+
         if model.meetings.isEmpty {
             emptyState(
-                "Nothing scheduled",
-                "No meetings in the next seven days, or none on the calendars this Mac syncs."
+                model.hiddenByFilter > 0 ? "Nothing on the calendars you chose" : "Nothing scheduled",
+                model.hiddenByFilter > 0
+                    ? "There are meetings in the next seven days, but they are on calendars Murmur has been told to skip."
+                    : "No meetings in the next seven days, or none on the calendars this Mac syncs."
             )
         } else {
             LazyVStack(spacing: 8) {
@@ -179,6 +195,31 @@ struct MeetingsPane: View {
                 }
             }
         }
+    }
+
+    /// How many meetings the filter is withholding, and the way to change it.
+    private var filterNotice: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "calendar.badge.exclamationmark").font(.system(size: 12))
+            Text(model.hiddenByFilter == 1
+                ? "1 more meeting is on a calendar you have turned off."
+                : "\(model.hiddenByFilter) more meetings are on calendars you have turned off.")
+                .font(.system(size: 12))
+            Spacer(minLength: 8)
+            Button("Choose calendars") {
+                NotificationCenter.default.post(name: .settingsRequested, object: nil)
+            }
+                .buttonStyle(.link)
+                .font(.system(size: 12))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.rowRadius)
+                .fill(Color.orange.opacity(0.12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.rowRadius)
+                        .strokeBorder(Color.orange.opacity(0.30), lineWidth: 1)))
     }
 
     private var askForAccess: some View {
