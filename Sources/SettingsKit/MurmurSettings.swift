@@ -36,6 +36,16 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
     public var meetingCalendarIDs: [String]?
     public var remindsBeforeMeetings: Bool
     public var reminderMinutesBefore: Int
+    /// The agent endpoint, if one has been set up in the cloud, and the token it wants.
+    ///
+    /// Kept here so Settings can hand over one URL that works rather than three things to
+    /// assemble. Optional because most installs have no cloud endpoint at all.
+    public var mcpEndpoint: String?
+    public var mcpToken: String?
+    /// Keep the vault in step with its git remote, so notes reach the cloud and agent
+    /// edits come back.
+    public var syncsVaultWithGit: Bool?
+
     /// Start Murmur when the Mac starts. Reconciled with the system at every launch, so
     /// the stored answer stays the one that matters even if registration failed once.
     public var launchesAtLogin: Bool
@@ -53,7 +63,10 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         meetingCalendarIDs: [String]? = nil,
         remindsBeforeMeetings: Bool = true,
         reminderMinutesBefore: Int = 5,
-        launchesAtLogin: Bool = false
+        launchesAtLogin: Bool = false,
+        mcpEndpoint: String? = nil,
+        mcpToken: String? = nil,
+        syncsVaultWithGit: Bool? = nil
     ) {
         self.pausesMediaDuringDictation = pausesMediaDuringDictation
         self.inputDevice = inputDevice
@@ -68,6 +81,9 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         self.remindsBeforeMeetings = remindsBeforeMeetings
         self.reminderMinutesBefore = reminderMinutesBefore
         self.launchesAtLogin = launchesAtLogin
+        self.mcpEndpoint = mcpEndpoint
+        self.mcpToken = mcpToken
+        self.syncsVaultWithGit = syncsVaultWithGit
     }
 
     /// Decodes a file written by any earlier version.
@@ -93,7 +109,10 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
             meetingCalendarIDs: try container.decodeIfPresent([String].self, forKey: .meetingCalendarIDs) ?? defaults.meetingCalendarIDs,
             remindsBeforeMeetings: try container.decodeIfPresent(Bool.self, forKey: .remindsBeforeMeetings) ?? defaults.remindsBeforeMeetings,
             reminderMinutesBefore: try container.decodeIfPresent(Int.self, forKey: .reminderMinutesBefore) ?? defaults.reminderMinutesBefore,
-            launchesAtLogin: try container.decodeIfPresent(Bool.self, forKey: .launchesAtLogin) ?? defaults.launchesAtLogin
+            launchesAtLogin: try container.decodeIfPresent(Bool.self, forKey: .launchesAtLogin) ?? defaults.launchesAtLogin,
+            mcpEndpoint: try container.decodeIfPresent(String.self, forKey: .mcpEndpoint),
+            mcpToken: try container.decodeIfPresent(String.self, forKey: .mcpToken),
+            syncsVaultWithGit: try container.decodeIfPresent(Bool.self, forKey: .syncsVaultWithGit)
         )
     }
 

@@ -32,9 +32,18 @@ export default async function handler(request, response) {
     // note, and a public URL with no token is a stranger's write access.
     return response.status(500).json({ error: "MURMUR_MCP_TOKEN is not set on the server" });
   }
+  // From the header, or from the URL when that is all a platform will take. The header is
+  // the better place: a query string ends up in access logs, browser history and referrer
+  // headers, so a URL carrying the token is a secret written down in several places at
+  // once. Both are accepted because a platform that only takes a URL is otherwise no use
+  // at all, and a token in a URL still beats no token.
   const header = request.headers.authorization || "";
-  const given = header.startsWith("Bearer ") ? header.slice(7) : header;
-  if (!tokenMatches(given, expected)) {
+  const fromHeader = header.startsWith("Bearer ") ? header.slice(7) : header;
+  const fromQuery =
+    request.query?.token ||
+    new URL(request.url, "http://x").searchParams.get("token") ||
+    "";
+  if (!tokenMatches(fromHeader, expected) && !tokenMatches(fromQuery, expected)) {
     return response.status(401).json({ error: "bad token" });
   }
 

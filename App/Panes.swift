@@ -349,7 +349,7 @@ struct SettingsPane: View {
                 }
             }
 
-            AgentsSettings()
+            AgentsSettings(settings: settings)
 
             SettingsGroup(title: "Dictation") {
                 SettingsRow(title: "Shortcut", detail: "Hold Left Control and speak.") {

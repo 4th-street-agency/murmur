@@ -2,157 +2,113 @@ import AppKit
 import MurmurMCP
 import SwiftUI
 
-/// Where Murmur's vault is offered to agents.
+/// Where Murmur's notes are handed to agents.
 ///
-/// The server is a small executable that ships inside the app bundle, so there is nothing
-/// to build and nothing to keep in step: it is updated whenever Murmur is. This screen
-/// exists because the only hard part of connecting it is knowing the path, and that path
-/// is inside a bundle nobody browses by hand.
+/// One thing to copy. Everything else this screen could say — a command, a config file, a
+/// path inside a bundle, a token to fetch from somewhere else — is a step between wanting
+/// an agent to read your notes and having one, and every step is somewhere to get stuck.
 struct AgentsSettings: View {
-    @State private var copied: String?
+    @ObservedObject var settings: AppSettings
+    @State private var copied = false
 
-    /// The server, beside the app's own binary.
-    static var serverURL: URL? {
-        let beside = Bundle.main.bundleURL
-            .appendingPathComponent("Contents/MacOS/murmur-mcp")
-        return FileManager.default.isExecutableFile(atPath: beside.path) ? beside : nil
-    }
-
-    private var path: String { Self.serverURL?.path ?? "" }
-
-    private var command: String { "claude mcp add murmur -- \"\(path)\"" }
-
-    /// The URL form, for a platform that cannot spawn a process on this Mac.
-    private var urlCommand: String {
-        "\"\(path)\" --http --port 8787"
-    }
-
-    /// The token the HTTP endpoint requires. Read from where the server keeps it.
-    private var token: String {
-        (try? String(contentsOf: MCPToken.fileURL, encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "(made on first run)"
-    }
-
-    private var urlConfiguration: String {
-        """
-        {
-          "mcpServers": {
-            "murmur": {
-              "url": "http://127.0.0.1:8787/mcp",
-              "headers": { "Authorization": "Bearer \(token)" }
-            }
-          }
-        }
-        """
-    }
-
-    /// What publishes the local endpoint at a public HTTPS address.
+    /// The one string: the endpoint with the token already in it.
     ///
-    /// The tunnel connects out from this Mac to 127.0.0.1 and publishes the far end, so
-    /// nothing here ever listens on the network. That is why it is the shape to use rather
-    /// than opening a port: there is no door to find, only one this Mac holds open.
-    private var tunnelCommand: String {
-        "cloudflared tunnel --url http://127.0.0.1:8787"
+    /// The token belongs in a header, and the header is still accepted. It is offered in
+    /// the URL because a platform that will only take a URL is otherwise no use at all,
+    /// and a token in a URL beats no token. It does mean the secret travels in anything
+    /// that logs a URL, which is why the line below says so rather than leaving it to be
+    /// discovered.
+    private var connectURL: String? {
+        guard let endpoint = settings.document.mcpEndpoint, !endpoint.isEmpty,
+              let token = settings.document.mcpToken, !token.isEmpty
+        else { return nil }
+        return "\(endpoint)?token=\(token)"
     }
 
-    private var configuration: String {
-        """
-        {
-          "mcpServers": {
-            "murmur": {
-              "command": "\(path)"
-            }
-          }
-        }
-        """
-    }
+    private var isSyncing: Bool { settings.document.syncsVaultWithGit ?? true }
 
     var body: some View {
         SettingsGroup(title: "Agents") {
-            SettingsRow(
-                title: "Murmur's notes, for your agents",
-                detail: "A Model Context Protocol server over your vault. Agents can search, "
-                    + "read, write and edit your notes, and make new ones. It reads the "
-                    + "folder of Markdown files directly, so it works whether or not Murmur "
-                    + "is open, and nothing leaves this Mac."
-            ) {
-                EmptyView()
-            }
-
-            if Self.serverURL == nil {
+            if let connectURL {
                 SettingsRow(
-                    title: "Not installed",
-                    detail: "The server ships inside the app. This copy of Murmur was built "
-                        + "without it: run scripts/install-mac.sh to get one that has it.",
+                    title: "Give an agent this URL",
+                    detail: "It can search, read, write and edit your notes through it. "
+                        + "Anyone holding this URL can too, so treat it the way you would a "
+                        + "password: it carries the token, so it ends up in anything that "
+                        + "logs a web address."
+                ) {
+                    Button(copied ? "Copied" : "Copy URL") { copy(connectURL) }
+                        .buttonStyle(PrimaryPill())
+                        .fixedSize()
+                }
+                SettingsRow(
+                    title: "Notes reach it by syncing your vault",
+                    detail: syncDetail,
                     showsDivider: false
-                ) { EmptyView() }
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { isSyncing },
+                        set: { settings.document.syncsVaultWithGit = $0 }
+                    ))
+                    .labelsHidden()
+                }
             } else {
                 SettingsRow(
-                    title: "Claude Code",
-                    detail: command
-                ) {
-                    copyButton(command, named: "command")
-                }
-                SettingsRow(
-                    title: "Claude Desktop, and anything else that takes a config file",
-                    detail: "Paste this into the app's MCP configuration."
-                ) {
-                    copyButton(configuration, named: "config")
-                }
-                SettingsRow(
-                    title: "Over a URL, for platforms that cannot run a command",
-                    detail: "Run this, then point the platform at "
-                        + "http://127.0.0.1:8787/mcp. It listens on this Mac only, so "
-                        + "reaching it from anywhere else means a tunnel you set up on "
-                        + "purpose. Set MURMUR_MCP_TOKEN first and send it as a bearer "
-                        + "token, which you want before any tunnel exists."
-                ) {
-                    HStack(spacing: 8) {
-                        copyButton(urlCommand, named: "http")
-                        copyButton(urlConfiguration, named: "urlconfig")
-                    }
-                }
-                SettingsRow(
-                    title: "Reachable from anywhere",
-                    detail: "A hosted platform cannot reach 127.0.0.1 on this Mac; that "
-                        + "address is its own. Run a tunnel and it publishes an https "
-                        + "address that forwards here. Nothing on this Mac listens on the "
-                        + "network either way. Anyone holding the address and the token "
-                        + "can read, rewrite and delete every note, so treat the token the "
-                        + "way you would a password."
-                ) {
-                    HStack(spacing: 8) {
-                        copyButton(tunnelCommand, named: "tunnel")
-                        copyButton(token, named: "token")
-                    }
-                }
-                SettingsRow(
-                    title: "The server itself",
-                    detail: path,
+                    title: "No agent endpoint yet",
+                    detail: "Murmur can serve your notes to agents over the Model Context "
+                        + "Protocol. Setting that up is a one-time job; see docs/mcp.md in "
+                        + "the project. Once it is running, put its address and token in "
+                        + "the settings file and this becomes one URL to copy.",
                     showsDivider: false
                 ) {
-                    HStack(spacing: 8) {
-                        copyButton(path, named: "path")
-                        Button("Reveal") {
-                            NSWorkspace.shared.activateFileViewerSelecting([Self.serverURL!])
-                        }
+                    Button("Open settings file") {
+                        NSWorkspace.shared.activateFileViewerSelecting([settings.settingsFileURL])
                     }
                 }
             }
         }
     }
 
-    private func copyButton(_ text: String, named name: String) -> some View {
-        Button(copied == name ? "Copied" : "Copy") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            copied = name
-            // Said, then forgotten. A button stuck on "Copied" stops meaning anything the
-            // second time it is pressed.
-            Task {
-                try? await Task.sleep(for: .seconds(2))
-                if copied == name { copied = nil }
-            }
+    private var syncDetail: String {
+        let git = VaultGitStatus(root: settings.vaultRoot)
+        guard git.isConnected else {
+            return "Your vault is not connected to a remote, so nothing is being sent or "
+                + "fetched. Notes written here stay here."
         }
+        return "Notes are pushed a few seconds after you stop typing, and anything an agent "
+            + "wrote is fetched every couple of minutes."
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copied = true
+        // Said, then forgotten. A button stuck on "Copied" stops meaning anything the
+        // second time it is pressed.
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
+    }
+}
+
+/// Whether the vault has somewhere to sync to, asked without importing the whole of Vault
+/// into this file's dependencies.
+private struct VaultGitStatus {
+    let root: URL
+
+    var isConnected: Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", root.path, "remote"]
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = Pipe()
+        guard (try? process.run()) != nil else { return false }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return false }
+        return !(String(data: data, encoding: .utf8) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }

@@ -82,6 +82,37 @@ final class NotetakerModel: ObservableObject {
 
     private var writer: NoteWriter { NoteWriter(root: vaultRoot) }
 
+    /// Keeps the vault in step with its remote, when it has one.
+    var syncsWithGit = true
+    private var pushTask: Task<Void, Never>?
+
+    /// Pushes a little after the last change rather than on every keystroke.
+    ///
+    /// Autosave fires constantly while a note is being written, and a commit per keystroke
+    /// would be a history nobody can read and a push nobody asked for.
+    func syncAfterChange(_ what: String) {
+        guard syncsWithGit else { return }
+        pushTask?.cancel()
+        let root = vaultRoot
+        pushTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            await Task.detached(priority: .background) {
+                VaultGit(root: root).push(what)
+            }.value
+        }
+    }
+
+    /// Brings down what was written elsewhere, then reloads the list.
+    func syncFromRemote() async {
+        guard syncsWithGit else { return }
+        let root = vaultRoot
+        let changed = await Task.detached(priority: .background) {
+            VaultGit(root: root).pull()
+        }.value
+        if changed { refresh() }
+    }
+
     func refresh() {
         let writer = self.writer
         Task {
@@ -243,6 +274,7 @@ final class NotetakerModel: ObservableObject {
                 phase = .idle
             }
             refresh()
+            syncAfterChange("Notes changed on this Mac")
         }
     }
 
@@ -472,6 +504,7 @@ final class NotetakerModel: ObservableObject {
                     self.note.fileURL = url
                 }
                 refresh()
+                syncAfterChange("note: \(saving.displayTitle)")
             } catch {
                 Log.failure("note.save.failed", ["error": error.localizedDescription])
                 problem = "Could not save. \(error.localizedDescription)"
@@ -497,7 +530,16 @@ struct NotetakerPane: View {
         .onAppear {
             model.vaultRoot = settings.vaultRoot
             model.includesMicrophone = settings.document.recordsMicrophoneInNotes
+            model.syncsWithGit = settings.document.syncsVaultWithGit ?? true
             model.refresh()
+        }
+        // Brings down what an agent wrote while this was closed, and keeps looking. Two
+        // minutes rather than seconds: the vault is a folder of notes, not a chat.
+        .task {
+            while !Task.isCancelled {
+                await model.syncFromRemote()
+                try? await Task.sleep(for: .seconds(120))
+            }
         }
         .onChange(of: settings.vaultRoot) { _, new in model.vaultRoot = new }
         .onChange(of: settings.document.recordsMicrophoneInNotes) { _, new in
