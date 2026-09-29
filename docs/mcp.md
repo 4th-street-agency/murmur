@@ -63,6 +63,35 @@ writing to without being told twice. Set `MURMUR_VAULT` to point it somewhere el
 }
 ```
 
+## Over a URL
+
+Some platforms cannot spawn a process on your Mac. For those, run the server as an HTTP
+endpoint and point them at it:
+
+```
+MURMUR_MCP_TOKEN=pick-a-secret \
+  /Applications/Murmur.app/Contents/MacOS/murmur-mcp --http --port 8787
+```
+
+```json
+{
+  "mcpServers": {
+    "murmur": {
+      "url": "http://127.0.0.1:8787/mcp",
+      "headers": { "Authorization": "Bearer pick-a-secret" }
+    }
+  }
+}
+```
+
+It binds to the loopback interface, so it is reachable from this Mac and nowhere else.
+Getting to it from a hosted platform means a tunnel you set up deliberately, and you want
+`MURMUR_MCP_TOKEN` set before that exists: without it, anything that can reach the port
+can read and rewrite your notes.
+
+`GET` on the endpoint answers `murmur mcp`, which is what most platforms use to check a
+URL before they trust it.
+
 ## What it offers
 
 | Tool | What it does |

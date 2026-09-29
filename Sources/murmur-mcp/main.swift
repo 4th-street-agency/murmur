@@ -34,6 +34,31 @@ let vault: URL = {
 FileHandle.standardError.write(Data("murmur-mcp reading \(vault.path)\n".utf8))
 
 let server = MurmurMCPServer(vault: vault)
+
+// Over a URL when asked for, so a platform that cannot spawn a process on this Mac can
+// still reach the vault. Bound to loopback: reaching it from elsewhere is a tunnel
+// somebody sets up on purpose, not something that happens by leaving the app running.
+if ProcessInfo.processInfo.arguments.contains("--http") {
+    let arguments = ProcessInfo.processInfo.arguments
+    let port = arguments.firstIndex(of: "--port")
+        .flatMap { arguments.indices.contains($0 + 1) ? UInt16(arguments[$0 + 1]) : nil } ?? 8787
+    let token = ProcessInfo.processInfo.environment["MURMUR_MCP_TOKEN"]
+    let http = MurmurMCPHTTP(server: server, port: port, token: token)
+    do {
+        try http.start()
+    } catch {
+        FileHandle.standardError.write(Data("could not listen on port \(port): \(error)\n".utf8))
+        exit(1)
+    }
+    let guarded = token == nil
+        ? "no token set, so anything on this Mac can reach it"
+        : "a bearer token is required"
+    FileHandle.standardError.write(
+        Data("murmur-mcp listening on http://127.0.0.1:\(port)/mcp (\(guarded))\n".utf8))
+    // Nothing else to do on this thread; the listener has its own queue.
+    dispatchMain()
+}
+
 let out = FileHandle.standardOutput
 
 while let line = readLine(strippingNewline: true) {

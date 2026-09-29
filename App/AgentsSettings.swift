@@ -21,6 +21,23 @@ struct AgentsSettings: View {
 
     private var command: String { "claude mcp add murmur -- \"\(path)\"" }
 
+    /// The URL form, for a platform that cannot spawn a process on this Mac.
+    private var urlCommand: String {
+        "\"\(path)\" --http --port 8787"
+    }
+
+    private var urlConfiguration: String {
+        """
+        {
+          "mcpServers": {
+            "murmur": {
+              "url": "http://127.0.0.1:8787/mcp"
+            }
+          }
+        }
+        """
+    }
+
     private var configuration: String {
         """
         {
@@ -64,6 +81,19 @@ struct AgentsSettings: View {
                     detail: "Paste this into the app's MCP configuration."
                 ) {
                     copyButton(configuration, named: "config")
+                }
+                SettingsRow(
+                    title: "Over a URL, for platforms that cannot run a command",
+                    detail: "Run this, then point the platform at "
+                        + "http://127.0.0.1:8787/mcp. It listens on this Mac only, so "
+                        + "reaching it from anywhere else means a tunnel you set up on "
+                        + "purpose. Set MURMUR_MCP_TOKEN first and send it as a bearer "
+                        + "token, which you want before any tunnel exists."
+                ) {
+                    HStack(spacing: 8) {
+                        copyButton(urlCommand, named: "http")
+                        copyButton(urlConfiguration, named: "urlconfig")
+                    }
                 }
                 SettingsRow(
                     title: "The server itself",
