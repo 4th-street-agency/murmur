@@ -14,11 +14,11 @@ public final class MurmurMCPHTTP: @unchecked Sendable {
     private let server: MurmurMCPServer
     private let port: NWEndpoint.Port
     private let onlyLoopback: Bool
-    /// Required in the Authorization header when set, so a tunnel is not an open door.
-    private let token: String?
+    /// Required in the Authorization header, always. There is no unprotected mode.
+    private let token: String
     private var listener: NWListener?
 
-    public init(server: MurmurMCPServer, port: UInt16, token: String?, onlyLoopback: Bool = true) {
+    public init(server: MurmurMCPServer, port: UInt16, token: String, onlyLoopback: Bool = true) {
         self.server = server
         self.port = NWEndpoint.Port(rawValue: port) ?? 8787
         self.onlyLoopback = onlyLoopback
@@ -82,7 +82,7 @@ public final class MurmurMCPHTTP: @unchecked Sendable {
             send(status: "405 Method Not Allowed", body: Data(), type: "text/plain", on: connection)
             return
         }
-        if let token, request.bearer != token {
+        guard MCPToken.matches(request.bearer, token) else {
             send(status: "401 Unauthorized",
                  body: Data("{\"error\":\"bad token\"}".utf8),
                  type: "application/json", on: connection)

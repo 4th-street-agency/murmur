@@ -47,6 +47,8 @@ targets:
         product: CalendarKit
       - package: MurmurKit
         product: Intelligence
+      - package: MurmurKit
+        product: MurmurMCP
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.isaacwinters.murmur

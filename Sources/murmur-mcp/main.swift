@@ -42,7 +42,10 @@ if ProcessInfo.processInfo.arguments.contains("--http") {
     let arguments = ProcessInfo.processInfo.arguments
     let port = arguments.firstIndex(of: "--port")
         .flatMap { arguments.indices.contains($0 + 1) ? UInt16(arguments[$0 + 1]) : nil } ?? 8787
-    let token = ProcessInfo.processInfo.environment["MURMUR_MCP_TOKEN"]
+    // Made once and kept beside the settings, so the endpoint is never unprotected and
+    // protecting it takes no setup. There is no mode without a token: this server can
+    // read, rewrite and delete every note in the vault.
+    let token = MCPToken.resolve()
     let http = MurmurMCPHTTP(server: server, port: port, token: token)
     do {
         try http.start()
@@ -50,11 +53,10 @@ if ProcessInfo.processInfo.arguments.contains("--http") {
         FileHandle.standardError.write(Data("could not listen on port \(port): \(error)\n".utf8))
         exit(1)
     }
-    let guarded = token == nil
-        ? "no token set, so anything on this Mac can reach it"
-        : "a bearer token is required"
     FileHandle.standardError.write(
-        Data("murmur-mcp listening on http://127.0.0.1:\(port)/mcp (\(guarded))\n".utf8))
+        Data("murmur-mcp listening on http://127.0.0.1:\(port)/mcp\n".utf8))
+    FileHandle.standardError.write(
+        Data("Authorization: Bearer \(token)\n".utf8))
     // Nothing else to do on this thread; the listener has its own queue.
     dispatchMain()
 }

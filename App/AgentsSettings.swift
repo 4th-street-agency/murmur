@@ -1,4 +1,5 @@
 import AppKit
+import MurmurMCP
 import SwiftUI
 
 /// Where Murmur's vault is offered to agents.
@@ -26,16 +27,32 @@ struct AgentsSettings: View {
         "\"\(path)\" --http --port 8787"
     }
 
+    /// The token the HTTP endpoint requires. Read from where the server keeps it.
+    private var token: String {
+        (try? String(contentsOf: MCPToken.fileURL, encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "(made on first run)"
+    }
+
     private var urlConfiguration: String {
         """
         {
           "mcpServers": {
             "murmur": {
-              "url": "http://127.0.0.1:8787/mcp"
+              "url": "http://127.0.0.1:8787/mcp",
+              "headers": { "Authorization": "Bearer \(token)" }
             }
           }
         }
         """
+    }
+
+    /// What publishes the local endpoint at a public HTTPS address.
+    ///
+    /// The tunnel connects out from this Mac to 127.0.0.1 and publishes the far end, so
+    /// nothing here ever listens on the network. That is why it is the shape to use rather
+    /// than opening a port: there is no door to find, only one this Mac holds open.
+    private var tunnelCommand: String {
+        "cloudflared tunnel --url http://127.0.0.1:8787"
     }
 
     private var configuration: String {
@@ -93,6 +110,20 @@ struct AgentsSettings: View {
                     HStack(spacing: 8) {
                         copyButton(urlCommand, named: "http")
                         copyButton(urlConfiguration, named: "urlconfig")
+                    }
+                }
+                SettingsRow(
+                    title: "Reachable from anywhere",
+                    detail: "A hosted platform cannot reach 127.0.0.1 on this Mac; that "
+                        + "address is its own. Run a tunnel and it publishes an https "
+                        + "address that forwards here. Nothing on this Mac listens on the "
+                        + "network either way. Anyone holding the address and the token "
+                        + "can read, rewrite and delete every note, so treat the token the "
+                        + "way you would a password."
+                ) {
+                    HStack(spacing: 8) {
+                        copyButton(tunnelCommand, named: "tunnel")
+                        copyButton(token, named: "token")
                     }
                 }
                 SettingsRow(
