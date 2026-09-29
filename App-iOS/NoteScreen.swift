@@ -54,7 +54,9 @@ struct NoteScreen: View {
         // half the screen is keyboard.
         .safeAreaInset(edge: .bottom) {
             if writing, tab == .thoughts {
-                BlockBar(current: block) { editor.apply?($0) }
+                BlockBar(current: block) { editor.apply?($0) } emphasise: {
+                    editor.emphasise?($0)
+                }
             } else {
                 recordBar
             }

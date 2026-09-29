@@ -43,6 +43,9 @@ struct MarkdownEditor: UIViewRepresentable {
         }
         context.coordinator.textView = view
         handle?.apply = { [weak coordinator = context.coordinator] in coordinator?.apply($0) }
+        handle?.emphasise = { [weak coordinator = context.coordinator] in
+            coordinator?.emphasise($0)
+        }
         context.coordinator.restyle()
         return view
     }
@@ -156,6 +159,27 @@ struct MarkdownEditor: UIViewRepresentable {
             reportBlock()
         }
 
+        /// Wraps the selection in emphasis, or takes it off again.
+        ///
+        /// The selection survives, so a second tap is a second tap on the same words
+        /// rather than on whatever the caret landed next to.
+        func emphasise(_ marker: String) {
+            guard let view = textView else { return }
+            let selection = view.selectedRange
+            guard let edit = MarkdownEditing.emphasising(
+                marker, in: view.text, selection: selection) else { return }
+            view.apply(edit)
+            let marks = (marker as NSString).length
+            view.selectedRange = selection.length > 0
+                ? NSRange(location: edit.range.location + marks, length: selection.length)
+                : NSRange(location: edit.caret, length: 0)
+            parent.text = view.text
+            lengthBeforeEdit = (view.text as NSString).length
+            restyle(edited: NSRange(
+                location: edit.range.location,
+                length: (edit.replacement as NSString).length))
+        }
+
         /// Ticks or unticks the box that was tapped.
         ///
         /// Through the text storage rather than by rewriting the whole string, so undo
@@ -177,6 +201,7 @@ struct MarkdownEditor: UIViewRepresentable {
 @MainActor
 final class EditorHandle {
     var apply: ((MarkdownBlock) -> Void)?
+    var emphasise: ((String) -> Void)?
 }
 
 /// The block types, in a row above the keyboard.
@@ -187,12 +212,20 @@ final class EditorHandle {
 struct BlockBar: View {
     let current: MarkdownBlock
     let pick: (MarkdownBlock) -> Void
+    let emphasise: (String) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             Divider()
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    // First, and never scrolled past. Bold and italic are reached far more
+                    // often than a code fence, and they act on what is selected rather
+                    // than on the line, so they sit apart from the blocks.
+                    emphasisChip("Bold", "bold", "**")
+                    emphasisChip("Italic", "italic", "*")
+                    Divider().frame(height: 22).padding(.horizontal, 2)
+
                     ForEach(MarkdownBlock.all) { block in
                         Button { pick(block) } label: { chip(block) }
                             .buttonStyle(.plain)
@@ -203,6 +236,20 @@ struct BlockBar: View {
             }
         }
         .background(.bar)
+    }
+
+    private func emphasisChip(_ name: String, _ symbol: String, _ marker: String) -> some View {
+        Button { emphasise(marker) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 12))
+                Text(name).font(.subheadline)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .foregroundStyle(Color.primary)
+            .background(Capsule().fill(Color(.secondarySystemBackground)))
+        }
+        .buttonStyle(.plain)
     }
 
     private func chip(_ block: MarkdownBlock) -> some View {
