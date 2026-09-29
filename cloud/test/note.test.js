@@ -114,3 +114,15 @@ test("tags with a hash in the file are read without it", () => {
   const note = parse(sample.replace("tags: acme, onsite", "tags: #acme, #onsite"), "notes/x.md");
   assert.deepEqual(note.tags, ["acme", "onsite"]);
 });
+
+test("the stamp follows the timezone it is given, not the server's", () => {
+  // A serverless function stamps in UTC. A note written at four in the afternoon would be
+  // filed under nine at night, sorting alongside notes the Mac stamped correctly.
+  const instant = new Date("2026-09-29T21:40:00Z");
+  assert.equal(stamp(instant, "America/Chicago"), "2026-09-29-1640");
+  assert.equal(stamp(instant, "UTC"), "2026-09-29-2140");
+});
+
+test("midnight is zero, not twenty-four", () => {
+  assert.equal(stamp(new Date("2026-09-30T05:00:00Z"), "America/Chicago"), "2026-09-30-0000");
+});

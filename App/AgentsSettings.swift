@@ -19,10 +19,29 @@ struct AgentsSettings: View {
     /// that logs a URL, which is why the line below says so rather than leaving it to be
     /// discovered.
     private var connectURL: String? {
-        guard let endpoint = settings.document.mcpEndpoint, !endpoint.isEmpty,
-              let token = settings.document.mcpToken, !token.isEmpty
+        guard let endpoint = Self.stored("mcp-endpoint") ?? settings.document.mcpEndpoint,
+              !endpoint.isEmpty,
+              let token = Self.stored("mcp-token") ?? settings.document.mcpToken,
+              !token.isEmpty
         else { return nil }
         return "\(endpoint)?token=\(token)"
+    }
+
+    /// Read from its own file beside the settings, not from the settings document.
+    ///
+    /// The document is loaded once at launch and written back whole on every change, so a
+    /// value put into that file by anything other than the running app is erased the next
+    /// time a preference is touched. That is exactly what happened to the endpoint and the
+    /// token: written in, then gone by the next launch, with the screen saying there was
+    /// no endpoint at all. A file of its own cannot be overwritten by a save it is not
+    /// part of.
+    static func stored(_ name: String) -> String? {
+        let url = FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Murmur/\(name)")
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     private var isSyncing: Bool { settings.document.syncsVaultWithGit ?? true }
@@ -57,8 +76,9 @@ struct AgentsSettings: View {
                     title: "No agent endpoint yet",
                     detail: "Murmur can serve your notes to agents over the Model Context "
                         + "Protocol. Setting that up is a one-time job; see docs/mcp.md in "
-                        + "the project. Once it is running, put its address and token in "
-                        + "the settings file and this becomes one URL to copy.",
+                        + "the project. Put the address in a file called mcp-endpoint "
+                        + "beside the settings, and the token in one called mcp-token, and "
+                        + "this becomes one URL to copy.",
                     showsDivider: false
                 ) {
                     Button("Open settings file") {

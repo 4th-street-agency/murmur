@@ -16,13 +16,32 @@ export function slug(title) {
   return (collapsed || "note").slice(0, 60);
 }
 
-/** "yyyy-MM-dd-HHmm" in the local time of the machine that wrote it. */
-export function stamp(date) {
+/**
+ * "yyyy-MM-dd-HHmm", in the writer's own timezone.
+ *
+ * `MURMUR_TZ` names it. Without that a serverless function stamps in UTC, and a note an
+ * agent writes at four in the afternoon is filed under nine at night, next to notes the
+ * Mac stamped correctly. The two would sort together and read as six hours apart.
+ */
+export function stamp(date, timeZone = process.env.MURMUR_TZ) {
   const pad = (n) => String(n).padStart(2, "0");
-  return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `-${pad(date.getHours())}${pad(date.getMinutes())}`
+  if (!timeZone) {
+    return (
+      `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+      `-${pad(date.getHours())}${pad(date.getMinutes())}`
+    );
+  }
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hour12: false,
+    })
+      .formatToParts(date)
+      .map((part) => [part.type, part.value]),
   );
+  // en-CA gives midnight as 24, which is the next day's zero.
+  const hour = parts.hour === "24" ? "00" : parts.hour;
+  return `${parts.year}-${parts.month}-${parts.day}-${hour}${parts.minute}`;
 }
 
 /** Where a note lives, relative to the vault root. */
