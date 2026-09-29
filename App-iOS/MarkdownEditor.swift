@@ -86,6 +86,25 @@ struct MarkdownEditor: UIViewRepresentable {
             parent.isEditing = false
         }
 
+        /// Return inside a list carries the marker down, and a second Return on the empty
+        /// item ends the list.
+        func textView(
+            _ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
+        ) -> Bool {
+            guard text == "\n", range.length == 0 else { return true }
+            guard let edit = ListContinuation.returnPressed(
+                in: view.text, caret: range.location) else { return true }
+            guard let decorated = textView else { return true }
+            decorated.apply(edit)
+            parent.text = decorated.text
+            lengthBeforeEdit = (decorated.text as NSString).length
+            restyle(edited: NSRange(
+                location: edit.range.location,
+                length: (edit.replacement as NSString).length))
+            reportBlock()
+            return false
+        }
+
         func textViewDidChange(_ view: UITextView) {
             parent.text = view.text
             // Only the lines that changed, worked out from the caret and the length. See

@@ -119,6 +119,13 @@ struct MarkdownEditor: NSViewRepresentable {
         /// non-activating on purpose: the caret has to stay in the note so typing keeps
         /// filtering, which means the text view receives the keys and passes them on.
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            // Return inside a list carries the marker down, and a second Return on the
+            // empty item ends the list. Checked before the menu, because the menu is not
+            // showing in the ordinary case and this is the ordinary case.
+            if !menu.isShowing, selector == #selector(NSResponder.insertNewline(_:)),
+               continueList(in: textView) {
+                return true
+            }
             guard menu.isShowing else { return false }
             switch selector {
             case #selector(NSResponder.moveUp(_:)):
@@ -158,6 +165,19 @@ struct MarkdownEditor: NSViewRepresentable {
             // In step with the styling, always. These two disagreeing is the one failure
             // that reads as lost text: a hidden marker with nothing drawn over it.
             decorations?.decorations = MarkdownStyler.decorations(in: storage.string)
+        }
+
+        /// Carries a list down a line, or ends it. False when Return should do its job.
+        private func continueList(in textView: NSTextView) -> Bool {
+            guard let edit = ListContinuation.returnPressed(
+                in: textView.string, caret: textView.selectedRange().location)
+            else { return false }
+            textView.apply(edit)
+            parent.text = textView.string
+            restyle(edited: NSRange(
+                location: edit.range.location,
+                length: (edit.replacement as NSString).length))
+            return true
         }
 
         /// Ticks or unticks the box that was clicked.
