@@ -58,16 +58,31 @@ export const TOOLS = [
       path: string("The note's path.") } } },
 ];
 
-const day = (date) =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-` +
-  `${String(date.getDate()).padStart(2, "0")} ${String(date.getHours()).padStart(2, "0")}:` +
-  `${String(date.getMinutes()).padStart(2, "0")}`;
+/// When a note was taken, as the person who took it would say it.
+///
+/// Read from the filename, which Murmur stamps in the local time of the Mac that wrote it.
+/// Formatting the instant from the front matter instead gives whatever timezone the server
+/// happens to run in, and a serverless function runs in UTC: a note taken at 12:59 was
+/// being shown to agents as 17:59, which is the kind of wrong that only shows up when
+/// somebody asks what they were doing after lunch.
+function day(note) {
+  const stamped = /(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})-/.exec(
+    (note.path || "").split("/").pop() || "",
+  );
+  if (stamped) {
+    const [, year, month, date, hour, minute] = stamped;
+    return `${year}-${month}-${date} ${hour}:${minute}`;
+  }
+  // No stamp in the name, so the instant is all there is. Said in UTC rather than in
+  // whatever the server thinks is local, which is at least a timezone somebody can name.
+  return note.startedAt.toISOString().slice(0, 16).replace("T", " ") + " UTC";
+}
 
 function listing(notes, empty) {
   if (!notes.length) return empty;
   return notes
     .map((note) => {
-      let line = `${note.title || "Untitled note"}  ${day(note.startedAt)}`;
+      let line = `${note.title || "Untitled note"}  ${day(note)}`;
       if (note.folder) line += `  in ${note.folder}`;
       if (note.tags.length) line += `  ${note.tags.map((t) => `#${t}`).join(" ")}`;
       return `${line}\n  ${note.path}`;
@@ -76,7 +91,7 @@ function listing(notes, empty) {
 }
 
 function whole(note) {
-  let out = `# ${note.title || "Untitled note"}\n${day(note.startedAt)}`;
+  let out = `# ${note.title || "Untitled note"}\n${day(note)}`;
   if (note.folder) out += `  in ${note.folder}`;
   if (note.tags.length) out += `  ${note.tags.map((t) => `#${t}`).join(" ")}`;
   for (const [heading, body] of [["Thoughts", note.thoughts], ["Transcript", note.transcript],

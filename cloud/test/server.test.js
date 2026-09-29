@@ -198,3 +198,17 @@ test("a move writes the new note before removing the old one", async () => {
   await callTool(vault, "update_note", { path: "notes/hand-named.md", title: "Renamed" });
   assert.deepEqual(order, ["write", "remove"]);
 });
+
+test("the time shown is the one the note was taken at, not the server's", async () => {
+  // A serverless function runs in UTC. Formatting the instant there showed a note taken
+  // at 12:59 as 17:59, which only surfaces when somebody asks what they did after lunch.
+  const vault = vaultWith({ "notes/2026-09-29-1259-dan.md": note("Dan") });
+  const listing = await callTool(vault, "list_notes", {});
+  assert.ok(listing.includes("2026-09-29 12:59"), listing);
+});
+
+test("a note whose name carries no stamp says which timezone it is using", async () => {
+  const vault = vaultWith({ "notes/hand-named.md": note("Hand named") });
+  const listing = await callTool(vault, "list_notes", {});
+  assert.ok(listing.includes("UTC"), listing);
+});
