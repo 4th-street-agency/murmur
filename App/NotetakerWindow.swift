@@ -1485,6 +1485,15 @@ private struct NoteDetail: View {
 
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // Measured, because "the screen is blank" has been guessed at twice and the
+                // logic logs say the view is fine. A size of zero, or one the size of a
+                // continent, is a layout collapse and says so outright.
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                    Log.event("note.content.size", [
+                        "w": "\(Int(size.width))", "h": "\(Int(size.height))",
+                        "tab": tab.rawValue,
+                    ])
+                }
                 .padding(.horizontal, 28)
                 .padding(.top, 16)
                 .padding(.bottom, 20)

@@ -81,6 +81,8 @@ extension Notification.Name {
     static let newBlankNoteRequested = Notification.Name("murmur.newBlankNoteRequested")
     /// Asked for from inside a pane that has found something only settings can fix.
     static let settingsRequested = Notification.Name("murmur.settingsRequested")
+    /// Clicking the Dock icon when no window has ever been built.
+    static let openMainWindowRequested = Notification.Name("murmur.openMainWindowRequested")
 }
 
 /// The menu's contents, as a View holding the delegate with `@ObservedObject`.
@@ -139,6 +141,16 @@ private struct OpenMurmurButton: View {
             }
         }
         .keyboardShortcut("o")
+        // The Dock icon arrives here, because the app delegate has no way to reach
+        // `openWindow` and this view is mounted for as long as the menu bar item is.
+        .onReceive(NotificationCenter.default.publisher(for: .openMainWindowRequested)) { _ in
+            NSApp.activate(ignoringOtherApps: true)
+            if let existing = NSApp.windows.first(where: { $0.title == "Murmur" }) {
+                existing.makeKeyAndOrderFront(nil)
+            } else {
+                openWindow(id: MurmurApp.mainWindowID)
+            }
+        }
     }
 }
 
@@ -229,7 +241,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
         _ sender: NSApplication, hasVisibleWindows: Bool
     ) -> Bool {
         guard !hasVisibleWindows else { return true }
-        showMainWindow()
+        // `showMainWindow` can only front a window that exists, and on a launch that
+        // suppressed the scene there is none: clicking the Dock icon did nothing at all
+        // until something else had opened the window first. Building one needs
+        // `openWindow`, which is an environment action and lives in a view, so the menu
+        // bar's own view is asked to do it.
+        if mainWindow == nil {
+            NotificationCenter.default.post(name: .openMainWindowRequested, object: nil)
+        } else {
+            showMainWindow()
+        }
         return true
     }
 
