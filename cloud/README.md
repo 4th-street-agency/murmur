@@ -29,6 +29,32 @@ Contents → Read and write. Nothing else. A classic token with `repo` scope wou
 would also hand this function write access to every repository you own, which is not a
 trade worth making for a folder of notes.
 
+## Two things only you can do
+
+**1. Let agents reach the URL.** A new Vercel project has Deployment Protection on, so
+every request is bounced to Vercel's own login and no agent gets through. Two ways:
+
+- *Settings → Deployment Protection → Vercel Authentication → Disabled.* The endpoint is
+  then reachable by anyone who knows the URL, and `MURMUR_MCP_TOKEN` is what stands in
+  their way. That is what the token is for.
+- *Settings → Deployment Protection → Protection Bypass for Automation.* Keeps the login
+  for people and lets automation through with an `x-vercel-protection-bypass` header. Two
+  secrets to carry instead of one, and a stricter default.
+
+**2. Give it read and write on the vault repository.** Make a fine-grained token at
+https://github.com/settings/personal-access-tokens/new — "Only select repositories", pick
+the vault, Repository permissions → Contents → Read and write, nothing else. Then:
+
+```
+cd cloud
+printf '%s' 'github_pat_…' | vercel env add GITHUB_TOKEN production
+vercel deploy --prod
+```
+
+A classic token with `repo` scope would also work, and would hand this function write
+access to every repository you own. That is not a trade worth making for a folder of
+notes.
+
 ## Pointing an agent at it
 
 ```json
