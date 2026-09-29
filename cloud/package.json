@@ -1,0 +1,9 @@
+{
+  "name": "murmur-cloud",
+  "private": true,
+  "type": "module",
+  "description": "Murmur's vault over MCP, backed by a private GitHub repository.",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}
