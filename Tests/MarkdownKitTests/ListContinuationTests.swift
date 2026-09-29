@@ -122,3 +122,62 @@ private func pressingReturn(_ text: String, at caret: Int) -> String? {
                 "\(start) carried down something that is not a list line")
     }
 }
+
+// MARK: - Indenting
+
+private func indenting(_ text: String, at caret: Int, outward: Bool = false) -> String? {
+    guard let edit = ListContinuation.indent(in: text, caret: caret, outward: outward)
+    else { return nil }
+    return (text as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+}
+
+@Test func tabIndentsAListItem() {
+    #expect(indenting("- a point", at: 9) == "  - a point")
+}
+
+@Test func tabIndentsAgainFromAnAlreadyIndentedItem() {
+    #expect(indenting("  - a point", at: 11) == "    - a point")
+}
+
+@Test func shiftTabTakesALevelBack() {
+    #expect(indenting("  - a point", at: 11, outward: true) == "- a point")
+}
+
+@Test func shiftTabOnAnUnindentedItemIsRefused() {
+    // Refused rather than doing nothing, so Shift-Tab still does whatever it otherwise
+    // would rather than being swallowed.
+    #expect(indenting("- a point", at: 9, outward: true) == nil)
+}
+
+@Test func tabInAParagraphIsNotAnIndent() {
+    // Taking the Tab key away from prose to do something nobody asked for.
+    #expect(indenting("just a sentence", at: 15) == nil)
+    #expect(indenting("# A heading", at: 11) == nil)
+}
+
+@Test func everyKindOfListItemIndents() {
+    for line in ["- a", "* a", "> a", "- [ ] a", "1. a"] {
+        #expect(indenting(line, at: (line as NSString).length) == "  " + line, "\(line)")
+    }
+}
+
+@Test func indentingMovesTheCaretWithTheText() {
+    let edit = ListContinuation.indent(in: "- a point", caret: 9)
+    #expect(edit?.caret == 11)
+}
+
+@Test func outdentingDoesNotPullTheCaretBeforeTheLine() {
+    // Caret at the very start of an indented line: taking two characters off it must not
+    // send the caret onto the line above.
+    let edit = ListContinuation.indent(in: "  - a", caret: 0, outward: true)
+    #expect(edit?.caret == 0)
+}
+
+@Test func anIndentedItemStillContinuesAtItsOwnLevel() {
+    // The two features have to agree, or Tab then Return loses the nesting.
+    let indented = indenting("- a point", at: 9)!
+    let caret = (indented as NSString).length
+    let edit = ListContinuation.returnPressed(in: indented, caret: caret)!
+    let after = (indented as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+    #expect(after == "  - a point\n  - ")
+}

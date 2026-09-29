@@ -182,8 +182,18 @@ public enum MarkdownStyler {
     private static func inline(
         in line: String, at range: NSRange, storage: NSTextStorage, baseFont: PlatformFont
     ) {
+        let size = baseFont.pointSize
+        // Order matters and the patterns have to exclude each other. Three asterisks is
+        // both, two is bold, one is italic; matching italic first would take the inner
+        // asterisk of a bold pair and leave the text looking like a typo.
         let rules: [(pattern: String, attributes: [NSAttributedString.Key: Any])] = [
-            ("\\*\\*(.+?)\\*\\*", [.font: PlatformFont.boldSystemFont(ofSize: baseFont.pointSize)]),
+            ("\\*\\*\\*(.+?)\\*\\*\\*", [.font: Self.emphasised(baseFont, bold: true, italic: true)]),
+            ("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)",
+             [.font: Self.emphasised(baseFont, bold: false, italic: true)]),
+            ("(?<!_)_(?!_)(.+?)(?<!_)_(?!_)",
+             [.font: Self.emphasised(baseFont, bold: false, italic: true)]),
+            ("(?<!\\*)\\*\\*(?!\\*)(.+?)(?<!\\*)\\*\\*(?!\\*)",
+             [.font: PlatformFont.boldSystemFont(ofSize: size)]),
             ("`(.+?)`", [
                 .font: PlatformFont.monospacedSystemFont(ofSize: baseFont.pointSize - 1, weight: .regular),
                 .foregroundColor: PlatformInk.code,
@@ -197,6 +207,29 @@ public enum MarkdownStyler {
                     location: range.location + match.range.location, length: match.range.length))
             }
         }
+    }
+}
+
+extension MarkdownStyler {
+    /// The base font, made bold or italic or both.
+    ///
+    /// Through the descriptor rather than by asking for a named font: the system font has
+    /// no italic face under its own name, so `NSFont(name:)` returns nil and the emphasis
+    /// silently does not happen.
+    static func emphasised(_ font: PlatformFont, bold: Bool, italic: Bool) -> PlatformFont {
+        #if canImport(AppKit)
+        var traits: NSFontDescriptor.SymbolicTraits = []
+        if bold { traits.insert(.bold) }
+        if italic { traits.insert(.italic) }
+        let descriptor = font.fontDescriptor.withSymbolicTraits(traits)
+        return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
+        #else
+        var traits: UIFontDescriptor.SymbolicTraits = []
+        if bold { traits.insert(.traitBold) }
+        if italic { traits.insert(.traitItalic) }
+        guard let descriptor = font.fontDescriptor.withSymbolicTraits(traits) else { return font }
+        return UIFont(descriptor: descriptor, size: font.pointSize)
+        #endif
     }
 }
 
@@ -277,6 +310,54 @@ public enum MarkdownEditing {
         let inserted = max(0, lengthAfter - lengthBefore)
         let location = max(0, min(caret - inserted, lengthAfter))
         return NSRange(location: location, length: min(inserted, lengthAfter - location))
+    }
+
+    /// Wrapping a selection in emphasis, or taking it off again.
+    ///
+    /// Pressing the shortcut twice puts the text back, which is what makes it a toggle
+    /// rather than a one-way trip through nested asterisks.
+    ///
+    /// With nothing selected it writes the pair and puts the caret between them, so the
+    /// gesture works before the words exist as well as after.
+    public static func emphasising(
+        _ marker: String, in text: String, selection: NSRange
+    ) -> MarkdownEdit? {
+        let string = text as NSString
+        guard selection.location >= 0,
+              selection.location + selection.length <= string.length
+        else { return nil }
+        let marks = (marker as NSString).length
+
+        guard selection.length > 0 else {
+            return MarkdownEdit(
+                range: NSRange(location: selection.location, length: 0),
+                replacement: marker + marker,
+                caret: selection.location + marks)
+        }
+
+        let selected = string.substring(with: selection)
+        // Already emphasised, so take it off.
+        if selected.hasPrefix(marker), selected.hasSuffix(marker),
+           (selected as NSString).length >= marks * 2 {
+            let inner = (selected as NSString)
+                .substring(with: NSRange(location: marks, length: (selected as NSString).length - marks * 2))
+            return MarkdownEdit(
+                range: selection, replacement: inner, caret: selection.location)
+        }
+        // Or the marks sit just outside the selection, which is what a second press looks
+        // like when the selection survived the first one.
+        let outer = NSRange(
+            location: selection.location - marks, length: selection.length + marks * 2)
+        if outer.location >= 0, outer.location + outer.length <= string.length,
+           string.substring(with: outer).hasPrefix(marker),
+           string.substring(with: outer).hasSuffix(marker) {
+            return MarkdownEdit(
+                range: outer, replacement: selected, caret: outer.location)
+        }
+        return MarkdownEdit(
+            range: selection,
+            replacement: marker + selected + marker,
+            caret: selection.location + marks + selection.length + marks)
     }
 
     /// Ticking or unticking the box on the line at `location`.

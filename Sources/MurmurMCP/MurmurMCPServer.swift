@@ -147,8 +147,28 @@ public struct MurmurMCPServer: Sendable {
         ] }
     }
 
+    /// The tools that change the vault, so history is recorded for those and not for a
+    /// search that changed nothing.
+    static let changing: Set<String> = [
+        "create_note", "update_note", "append_to_note", "delete_note", "create_folder",
+    ]
+
     private func run(_ tool: Tool, _ arguments: [String: Any]) async throws -> String {
         let writer = NoteWriter(root: root)
+        let answer = try await perform(tool, arguments, writer)
+        if Self.changing.contains(tool.name) {
+            let subject = (arguments["title"] as? String)
+                ?? (arguments["name"] as? String)
+                ?? (arguments["path"] as? String).map { ($0 as NSString).lastPathComponent }
+                ?? ""
+            VaultHistory(vault: root).record("\(tool.name): \(subject)")
+        }
+        return answer
+    }
+
+    private func perform(
+        _ tool: Tool, _ arguments: [String: Any], _ writer: NoteWriter
+    ) async throws -> String {
         switch tool.name {
         case "search_notes":
             let query = arguments["query"] as? String ?? ""

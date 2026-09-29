@@ -12,6 +12,8 @@ import SwiftUI
 /// makes it one is still there, dimmed, where a person or another app can edit it.
 struct MarkdownEditor: NSViewRepresentable {
     @Binding var text: String
+    /// Lets the note's own keyboard shortcuts reach the text view.
+    var handle: MacEditorHandle?
     var font: NSFont = .systemFont(ofSize: 14)
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -57,6 +59,9 @@ struct MarkdownEditor: NSViewRepresentable {
 
         context.coordinator.textView = textView
         context.coordinator.decorations = decorations
+        handle?.emphasise = { [weak coordinator = context.coordinator] in
+            coordinator?.emphasise($0)
+        }
         context.coordinator.restyle()
         return scroll
     }
@@ -126,6 +131,17 @@ struct MarkdownEditor: NSViewRepresentable {
                continueList(in: textView) {
                 return true
             }
+            // Tab nests a list item and Shift-Tab takes a level back. Only inside a list:
+            // Tab in a paragraph is a tab, and swallowing it to indent prose would be
+            // taking a key away to do something nobody asked for.
+            if !menu.isShowing,
+               selector == #selector(NSResponder.insertTab(_:))
+                   || selector == #selector(NSResponder.insertBacktab(_:)),
+               indentList(
+                   in: textView,
+                   outward: selector == #selector(NSResponder.insertBacktab(_:))) {
+                return true
+            }
             guard menu.isShowing else { return false }
             switch selector {
             case #selector(NSResponder.moveUp(_:)):
@@ -165,6 +181,30 @@ struct MarkdownEditor: NSViewRepresentable {
             // In step with the styling, always. These two disagreeing is the one failure
             // that reads as lost text: a hidden marker with nothing drawn over it.
             decorations?.decorations = MarkdownStyler.decorations(in: storage.string)
+        }
+
+        /// Nests a list item, or takes a level back. False when Tab should do its own job.
+        private func indentList(in textView: NSTextView, outward: Bool) -> Bool {
+            guard let edit = ListContinuation.indent(
+                in: textView.string, caret: textView.selectedRange().location, outward: outward)
+            else { return false }
+            textView.apply(edit)
+            parent.text = textView.string
+            restyle(edited: edit.range)
+            return true
+        }
+
+        /// Wraps the selection in emphasis, or takes it off again.
+        func emphasise(_ marker: String) {
+            guard let textView else { return }
+            guard let edit = MarkdownEditing.emphasising(
+                marker, in: textView.string, selection: textView.selectedRange())
+            else { return }
+            textView.apply(edit)
+            parent.text = textView.string
+            restyle(edited: NSRange(
+                location: edit.range.location,
+                length: (edit.replacement as NSString).length))
         }
 
         /// Carries a list down a line, or ends it. False when Return should do its job.
@@ -275,4 +315,14 @@ struct MarkdownEditor: NSViewRepresentable {
             restyle(edited: edit.range)
         }
     }
+}
+
+
+/// Lets the note screen reach the editor's coordinator.
+///
+/// A box rather than a binding, because the action belongs to an AppKit object the SwiftUI
+/// view does not own and must not copy. The same shape the phone's editor uses.
+@MainActor
+final class MacEditorHandle {
+    var emphasise: ((String) -> Void)?
 }

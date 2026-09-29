@@ -57,6 +57,40 @@ public enum ListContinuation {
         return nil
     }
 
+    /// One level of nesting. Two spaces, which is what CommonMark counts and what every
+    /// other editor writes.
+    public static let step = "  "
+
+    /// What Tab or Shift-Tab should do on the line the caret is on.
+    ///
+    /// Only inside a list. Tab in a paragraph is a tab, and an editor that swallowed it to
+    /// indent prose would be taking a key away to do something nobody asked for.
+    public static func indent(
+        in text: String, caret: Int, outward: Bool = false
+    ) -> MarkdownEdit? {
+        let string = text as NSString
+        guard caret >= 0, caret <= string.length else { return nil }
+        let lineRange = string.lineRange(for: NSRange(location: caret, length: 0))
+        let full = string.substring(with: lineRange)
+        let line = full.hasSuffix("\n") ? String(full.dropLast()) : full
+        guard let item = item(of: line) else { return nil }
+
+        guard outward else {
+            return MarkdownEdit(
+                range: NSRange(location: lineRange.location, length: 0),
+                replacement: step,
+                caret: caret + (step as NSString).length)
+        }
+        // Nothing to give back. Refused rather than silently doing nothing, so the caller
+        // lets Shift-Tab do whatever it would otherwise do.
+        guard item.indent.hasPrefix(step) else { return nil }
+        let removed = (step as NSString).length
+        return MarkdownEdit(
+            range: NSRange(location: lineRange.location, length: removed),
+            replacement: "",
+            caret: max(lineRange.location, caret - removed))
+    }
+
     /// What Return should do, or nil to let it do the ordinary thing.
     ///
     /// Two outcomes. On an item with something written on it, the marker is carried to a

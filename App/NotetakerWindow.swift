@@ -1400,6 +1400,7 @@ private struct NoteDetail: View {
     @ObservedObject var model: NotetakerModel
     @State private var tab: NoteTab = .thoughts
     @State private var newTag = ""
+    @State private var editor = MacEditorHandle()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1578,7 +1579,19 @@ private struct NoteDetail: View {
                         .padding(.top, 8).padding(.leading, 5)
                         .allowsHitTesting(false)
                 }
-                MarkdownEditor(text: $model.note.thoughts)
+                MarkdownEditor(text: $model.note.thoughts, handle: editor)
+                    // Bold and italic where every Mac app puts them. The buttons would be
+                    // a formatting bar this window does not have room for; the shortcuts
+                    // are what people reach for anyway.
+                    .background {
+                        VStack {
+                            Button("") { editor.emphasise?("**") }
+                                .keyboardShortcut("b", modifiers: .command)
+                            Button("") { editor.emphasise?("*") }
+                                .keyboardShortcut("i", modifiers: .command)
+                        }
+                        .opacity(0)
+                    }
                     // Told to fill. A representable wrapping a scroll view has no size of
                     // its own to offer, and a ZStack will happily give it none.
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
