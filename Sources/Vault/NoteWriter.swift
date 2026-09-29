@@ -110,13 +110,43 @@ public actor NoteWriter {
         return directory.appendingPathComponent("\(stamp)-\(Self.slug(note.displayTitle)).md")
     }
 
+    /// Where this note should be written without landing on another one.
+    ///
+    /// A filename is the title and a timestamp stamped to the minute, so two notes sharing
+    /// a title in the same minute compute the same path, and the default title is "Untitled
+    /// note". Writing straight to that path put the second note over the first and the
+    /// first was gone: two blank notes started a few seconds apart, and one of them never
+    /// existed. Retitling onto a name another note already had did the same.
+    ///
+    /// A note keeps its own file, which is what autosave depends on: saving the open note
+    /// twenty times must not leave twenty copies.
+    func freeURL(for note: Note) -> URL {
+        let wanted = url(for: note)
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: wanted.path) else { return wanted }
+        // Its own file, being written again.
+        if let existing = note.fileURL,
+           existing.standardizedFileURL.lastPathComponent == wanted.lastPathComponent,
+           existing.standardizedFileURL.deletingLastPathComponent().lastPathComponent
+               == wanted.deletingLastPathComponent().lastPathComponent {
+            return wanted
+        }
+        let directory = wanted.deletingLastPathComponent()
+        let base = wanted.deletingPathExtension().lastPathComponent
+        for suffix in 2...999 {
+            let candidate = directory.appendingPathComponent("\(base)-\(suffix).md")
+            if !manager.fileExists(atPath: candidate.path) { return candidate }
+        }
+        return wanted
+    }
+
     public nonisolated var notesRoot: URL {
         root.appendingPathComponent("notes", isDirectory: true)
     }
 
     @discardableResult
     public func save(_ note: Note) throws -> URL {
-        let file = url(for: note)
+        let file = freeURL(for: note)
         do {
             try FileManager.default.createDirectory(
                 at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -19,6 +19,8 @@ let package = Package(
         .library(name: "SettingsKit", targets: ["SettingsKit"]),
         .library(name: "CalendarKit", targets: ["CalendarKit"]),
         .library(name: "Intelligence", targets: ["Intelligence"]),
+        .library(name: "MurmurMCP", targets: ["MurmurMCP"]),
+        .executable(name: "murmur-mcp", targets: ["murmur-mcp"]),
     ],
     dependencies: [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.15.7")
@@ -45,6 +47,8 @@ let package = Package(
         .target(name: "SettingsKit", dependencies: ["MurmurCore", "Refinery"]),
         .target(name: "CalendarKit", dependencies: ["MurmurCore"]),
         .target(name: "Intelligence", dependencies: ["MurmurCore"]),
+        .target(name: "MurmurMCP", dependencies: ["MurmurCore", "Vault"]),
+        .executableTarget(name: "murmur-mcp", dependencies: ["MurmurMCP", "Vault"]),
         .testTarget(name: "MurmurCoreTests", dependencies: ["MurmurCore"]),
         .testTarget(name: "SpeechCoreTests", dependencies: ["SpeechCore"]),
         .testTarget(name: "AudioCaptureTests", dependencies: ["AudioCapture"]),
@@ -58,6 +62,7 @@ let package = Package(
         .testTarget(name: "DictationTests", dependencies: ["Dictation"]),
         .testTarget(name: "SettingsKitTests", dependencies: ["SettingsKit"]),
         .testTarget(name: "CalendarKitTests", dependencies: ["CalendarKit"]),
+        .testTarget(name: "MurmurMCPTests", dependencies: ["MurmurMCP", "Vault"]),
         .testTarget(name: "IntelligenceTests", dependencies: ["Intelligence", "Vault", "CalendarKit"]),
     ]
 )
