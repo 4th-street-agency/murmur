@@ -316,7 +316,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
             transcriber: transcriber,
             recorder: MicRecorder(inputDevice: stored.inputDevice),
             injector: CGEventInjector(),
-            writer: VaultWriter(root: settings.vaultRoot),
+            // The vault the user actually chose, not `DictationSettings`' own default.
+            // `settings` here is a freshly built defaults object, so this wrote every take
+            // to ~/Documents/Murmur while the notes went to the folder in the settings
+            // file: months of dictation history in a folder nobody was looking at, with
+            // "take.saved" in the log saying it had worked.
+            writer: VaultWriter(root: stored.vaultRoot ?? DictationSettings.defaultVaultRoot),
             pill: PillPanel(),
             refinery: refinery,
             // Off unless asked for. It costs a second, and dictation's promise is speed.

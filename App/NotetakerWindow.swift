@@ -1590,6 +1590,12 @@ private struct NoteDetail: View {
             ForEach(NoteTab.allCases) { item in
                 let selected = tab == item
                 Button {
+                    // Recorded at the press, not at the draw. "Summary is broken" has two
+                    // very different causes with the same appearance: a tab that was never
+                    // selected, and one that was selected and then failed to render. Only
+                    // a line here can tell them apart, and the drawing's own line cannot:
+                    // it is missing in both cases.
+                    Log.event("note.tab", ["picked": item.rawValue])
                     tab = item
                 } label: {
                     VStack(spacing: 6) {
