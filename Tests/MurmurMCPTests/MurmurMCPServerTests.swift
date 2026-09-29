@@ -206,16 +206,151 @@ private func isError(_ reply: [String: Any]?) -> Bool {
     }
 }
 
-@Test func thereIsNoWayToDeleteOrOverwriteThroughThisServer() async throws {
-    // Stated as a test so adding one later is a deliberate act rather than a slip.
-    let names = MurmurMCPServer.Tool.all.map(\.name)
-    #expect(!names.contains { $0.contains("delete") || $0.contains("remove") })
-    #expect(!names.contains { $0.contains("update") || $0.contains("overwrite") })
+@Test func deletingMovesTheNoteToTheTrashRatherThanDestroyingIt() async throws {
+    // Agents have full write access here, which was asked for deliberately. What keeps
+    // that survivable is the vault's own trash: a deleted note is still a file.
+    try await inAVault([("Doomed", "the body of it", nil, [])]) { server, root in
+        let path = try #require(await NoteWriter(root: root).list().first?.fileURL?.path)
+        let answer = text(await server.handle(call("delete_note", ["path": path])))
+        #expect(await NoteWriter(root: root).list().isEmpty)
+        #expect(answer.contains(".trash"))
+
+        let trashed = try FileManager.default.contentsOfDirectory(
+            atPath: root.appendingPathComponent("notes/.trash").path)
+        #expect(trashed.count == 1)
+    }
 }
 
 @Test func anUnknownToolIsAnError() async throws {
     try await inAVault { server, _ in
         let reply = await server.handle(call("do_something_else"))
         #expect((reply?["error"] as? [String: Any])?["code"] as? Int == -32602)
+    }
+}
+
+
+// MARK: - Changing what is already there
+
+@Test func updatingChangesOnlyWhatWasGiven() async throws {
+    try await inAVault([("Kickoff", "the original body", "Clients", ["acme"])]) { server, root in
+        let path = try #require(await NoteWriter(root: root).list().first?.fileURL?.path)
+        _ = await server.handle(call("update_note", ["path": path, "body": "a new body"]))
+
+        let note = try #require(await NoteWriter(root: root).list().first)
+        #expect(note.thoughts.contains("a new body"))
+        #expect(!note.thoughts.contains("the original body"))
+        // Everything not mentioned is left as it was.
+        #expect(note.title == "Kickoff")
+        #expect(note.folder == "Clients")
+        #expect(note.tags == ["acme"])
+    }
+}
+
+@Test func retitlingLeavesOneNoteNotTwo() async throws {
+    // The filename is built from the title, so a retitle writes a new file. The old one
+    // has to go with it or the note appears twice, once under each name it has held.
+    try await inAVault([("Old name", "body", nil, [])]) { server, root in
+        let path = try #require(await NoteWriter(root: root).list().first?.fileURL?.path)
+        _ = await server.handle(call("update_note", ["path": path, "title": "New name"]))
+        let notes = await NoteWriter(root: root).list()
+        #expect(notes.count == 1)
+        #expect(notes.first?.title == "New name")
+    }
+}
+
+@Test func anEmptyFolderTakesTheNoteOutOfEveryFolder() async throws {
+    // Different from not mentioning the folder at all, which leaves it alone.
+    try await inAVault([("Filed", "body", "Clients", [])]) { server, root in
+        let path = try #require(await NoteWriter(root: root).list().first?.fileURL?.path)
+        _ = await server.handle(call("update_note", ["path": path, "folder": ""]))
+        #expect(await NoteWriter(root: root).list().first?.folder == nil)
+    }
+}
+
+@Test func appendingKeepsWhatWasAlreadyWritten() async throws {
+    try await inAVault([("Kickoff", "what was there first", nil, [])]) { server, root in
+        let path = try #require(await NoteWriter(root: root).list().first?.fileURL?.path)
+        _ = await server.handle(call("append_to_note", ["path": path, "text": "and this after"]))
+        let note = try #require(await NoteWriter(root: root).list().first)
+        #expect(note.thoughts.contains("what was there first"))
+        #expect(note.thoughts.contains("and this after"))
+    }
+}
+
+@Test func appendingCanReachTheTranscriptAndTheSummary() async throws {
+    try await inAVault([("Kickoff", "body", nil, [])]) { server, root in
+        let path = try #require(await NoteWriter(root: root).list().first?.fileURL?.path)
+        _ = await server.handle(call("append_to_note",
+            ["path": path, "text": "spoken words", "section": "transcript"]))
+        _ = await server.handle(call("append_to_note",
+            ["path": path, "text": "the deliverable", "section": "summary"]))
+        let note = try #require(await NoteWriter(root: root).list().first)
+        #expect(note.transcript.contains("spoken words"))
+        #expect(note.summary.contains("the deliverable"))
+        #expect(note.thoughts.contains("body"))
+    }
+}
+
+@Test func anUnknownSectionIsRefusedRatherThanGuessed() async throws {
+    try await inAVault([("Kickoff", "body", nil, [])]) { server, root in
+        let path = try #require(await NoteWriter(root: root).list().first?.fileURL?.path)
+        let reply = await server.handle(call("append_to_note",
+            ["path": path, "text": "x", "section": "conclusions"]))
+        #expect(isError(reply))
+        #expect(await NoteWriter(root: root).list().first?.thoughts == "body")
+    }
+}
+
+@Test func everyToolThatChangesSomethingRefusesAPathThatHoldsNothing() async throws {
+    // None of them may invent a note by writing to a path with nothing at it.
+    try await inAVault { server, root in
+        for tool in ["update_note", "append_to_note", "delete_note"] {
+            let reply = await server.handle(call(tool, [
+                "path": "/nowhere/at/all.md", "text": "x", "body": "x",
+            ]))
+            #expect(isError(reply), "\(tool) accepted a path that holds nothing")
+        }
+        #expect(await NoteWriter(root: root).list().isEmpty)
+    }
+}
+
+@Test func aFolderCanBeMade() async throws {
+    try await inAVault { server, root in
+        _ = await server.handle(call("create_folder", ["name": "Clients"]))
+        #expect(await NoteWriter(root: root).folderNames().contains("Clients"))
+    }
+}
+
+@Test func aNoteCanBeFoundWrittenToAndReadBackThroughTheServerAlone() async throws {
+    // The tools have to compose: an agent only ever has what the previous call returned.
+    try await inAVault([("Kickoff", "first", nil, [])]) { server, _ in
+        let listing = text(await server.handle(call("search_notes", ["query": "Kickoff"])))
+        let path = try #require(listing.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { $0.hasSuffix(".md") })
+
+        _ = await server.handle(call("append_to_note", ["path": path, "text": "second"]))
+        // Appending does not move the note, so the path an agent holds still works.
+        let whole = text(await server.handle(call("read_note", ["path": path])))
+        #expect(whole.contains("first"))
+        #expect(whole.contains("second"))
+    }
+}
+
+@Test func retitlingReturnsThePathThatReplacedTheOldOne() async throws {
+    // A retitle moves the file, so the answer has to carry the new path or an agent is
+    // left holding one that no longer exists.
+    try await inAVault([("Old name", "body", nil, [])]) { server, root in
+        let path = try #require(await NoteWriter(root: root).list().first?.fileURL?.path)
+        let answer = text(await server.handle(call("update_note",
+            ["path": path, "title": "New name"])))
+        let actual = try #require(await NoteWriter(root: root).list().first?.fileURL)
+        #expect(answer.contains(actual.lastPathComponent))
+
+        // And the path it gave back is one the other tools accept, which is the point of
+        // returning it at all.
+        let returned = try #require(answer.split(separator: " ").last.map(String.init))
+        #expect(text(await server.handle(call("read_note", ["path": returned])))
+            .contains("New name"))
     }
 }

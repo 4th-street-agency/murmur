@@ -349,6 +349,8 @@ struct SettingsPane: View {
                 }
             }
 
+            AgentsSettings()
+
             SettingsGroup(title: "Dictation") {
                 SettingsRow(title: "Shortcut", detail: "Hold Left Control and speak.") {
                     Text(delegateStatus).font(.system(size: 12)).foregroundStyle(.secondary)

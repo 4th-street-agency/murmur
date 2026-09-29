@@ -105,14 +105,45 @@ public struct MurmurMCPServer: Sendable {
                  summary: "The folders in the vault.",
                  properties: [:], required: []),
             Tool(name: "create_note",
-                 summary: "Write a new note into the vault. Only ever adds: it will not "
-                     + "overwrite or delete anything that is already there.",
+                 summary: "Write a new note into the vault. It never lands on a note that "
+                     + "is already there; a clashing name takes the next free one.",
                  properties: ["title": string("The note's title."),
                               "body": string("Markdown, written into the note's thoughts."),
                               "folder": string("A folder to file it in. Optional."),
                               "tags": ["type": "array", "items": ["type": "string"],
                                        "description": "Tags, without the hash."]],
                  required: ["title", "body"]),
+            Tool(name: "update_note",
+                 summary: "Change an existing note. Only the parts you give are changed; "
+                     + "anything left out is kept as it is. Returns the note's new path, "
+                     + "which changes when the title or the folder does.",
+                 properties: ["path": string("The note's path, as search_notes returns it."),
+                              "title": string("A new title."),
+                              "body": string("Replaces the note's thoughts entirely."),
+                              "transcript": string("Replaces the transcript entirely."),
+                              "summary": string("Replaces the summary entirely."),
+                              "folder": string("Move it to this folder. An empty string "
+                                  + "takes it out of every folder."),
+                              "tags": ["type": "array", "items": ["type": "string"],
+                                       "description": "Replaces the tags entirely."]],
+                 required: ["path"]),
+            Tool(name: "append_to_note",
+                 summary: "Add text to the end of a note without rewriting what is there. "
+                     + "The safer way to add to a note you did not write.",
+                 properties: ["path": string("The note's path."),
+                              "text": string("Markdown to add."),
+                              "section": string("thoughts, transcript or summary. "
+                                  + "Defaults to thoughts.")],
+                 required: ["path", "text"]),
+            Tool(name: "delete_note",
+                 summary: "Move a note to the vault's trash folder. It is not destroyed: "
+                     + "the file goes to notes/.trash, where Finder can still reach it.",
+                 properties: ["path": string("The note's path.")],
+                 required: ["path"]),
+            Tool(name: "create_folder",
+                 summary: "Make a folder in the vault. Returns the name it actually got.",
+                 properties: ["name": string("What to call it.")],
+                 required: ["name"]),
         ] }
     }
 
@@ -125,10 +156,7 @@ public struct MurmurMCPServer: Sendable {
             let found = NoteSearch.filter(await writer.list(), query: query)
             return list(found.prefix(limit).map { $0 }, empty: "Nothing matches \(query).")
         case "read_note":
-            guard let path = arguments["path"] as? String else { throw Complaint("A path is required.") }
-            guard let note = await writer.list().first(where: { $0.fileURL?.path == path })
-            else { throw Complaint("No note at \(path).") }
-            return whole(note)
+            return whole(try await find(arguments["path"], with: writer))
         case "list_notes":
             let limit = arguments["limit"] as? Int ?? 20
             var notes = await writer.list()
@@ -139,6 +167,45 @@ public struct MurmurMCPServer: Sendable {
         case "list_folders":
             let folders = await writer.folderNames()
             return folders.isEmpty ? "The vault has no folders." : folders.joined(separator: "\n")
+        case "update_note":
+            var note = try await find(arguments["path"], with: writer)
+            if let title = arguments["title"] as? String { note.title = title }
+            if let body = arguments["body"] as? String { note.thoughts = body }
+            if let transcript = arguments["transcript"] as? String { note.transcript = transcript }
+            if let summary = arguments["summary"] as? String { note.summary = summary }
+            // An empty string means "no folder", which is different from not saying.
+            if let folder = arguments["folder"] as? String {
+                note.folder = folder.isEmpty ? nil : folder
+            }
+            if let tags = arguments["tags"] as? [String] { note.tags = tags }
+            return "Written to \(try await writer.save(note).path)"
+        case "append_to_note":
+            var note = try await find(arguments["path"], with: writer)
+            guard let text = arguments["text"] as? String, !text.isEmpty else {
+                throw Complaint("Some text is required.")
+            }
+            let section = (arguments["section"] as? String ?? "thoughts").lowercased()
+            func added(to existing: String) -> String {
+                existing.isEmpty ? text : existing + "\n\n" + text
+            }
+            switch section {
+            case "thoughts": note.thoughts = added(to: note.thoughts)
+            case "transcript": note.transcript = added(to: note.transcript)
+            case "summary": note.summary = added(to: note.summary)
+            default: throw Complaint("No section called \(section). Use thoughts, transcript or summary.")
+            }
+            return "Added to the \(section) of \(try await writer.save(note).path)"
+        case "delete_note":
+            let note = try await find(arguments["path"], with: writer)
+            guard let moved = try await writer.delete(note) else {
+                throw Complaint("That note has no file to move.")
+            }
+            return "Moved to \(moved.path). It is in the vault's trash, not destroyed."
+        case "create_folder":
+            guard let name = arguments["name"] as? String, !name.isEmpty else {
+                throw Complaint("A name is required.")
+            }
+            return "Created \(try await writer.createFolder(named: name))"
         case "create_note":
             guard let title = arguments["title"] as? String, !title.isEmpty else {
                 throw Complaint("A title is required.")
@@ -153,6 +220,25 @@ public struct MurmurMCPServer: Sendable {
         default:
             throw Complaint("No tool called \(tool.name).")
         }
+    }
+
+    /// The note at a path, or a complaint naming what was asked for.
+    ///
+    /// Every tool that changes something goes through here, so none of them can invent a
+    /// note by writing to a path that holds nothing.
+    private func find(_ path: Any?, with writer: NoteWriter) async throws -> Note {
+        guard let path = path as? String, !path.isEmpty else {
+            throw Complaint("A path is required. search_notes returns them.")
+        }
+        // Symlinks resolved, not just standardised. A vault under /var is really under
+        // /private/var, and the two spellings of the same file compare unequal: an agent
+        // handed one form and passing back the other would be told its own note does not
+        // exist. The same trap took a template once.
+        let wanted = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        guard let note = await writer.list().first(where: {
+            $0.fileURL?.resolvingSymlinksInPath().path == wanted
+        }) else { throw Complaint("No note at \(path).") }
+        return note
     }
 
     // MARK: - Shapes

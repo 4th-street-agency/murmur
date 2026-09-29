@@ -51,6 +51,16 @@ xcodebuild \
 BUILT="$DERIVED/Build/Products/$CONFIGURATION/Murmur.app"
 [ -d "$BUILT" ] || { echo "No app at $BUILT" >&2; exit 1; }
 
+# The MCP server rides inside the bundle, so connecting an agent needs no build step and
+# the server can never be a different vintage from the app it reads for.
+echo "Building the agent server…"
+swift build -c release --product murmur-mcp >"$DERIVED/mcp.log" 2>&1 || {
+    echo "Could not build murmur-mcp. The last of it:" >&2
+    tail -20 "$DERIVED/mcp.log" >&2
+    exit 1
+}
+cp "$(swift build -c release --show-bin-path)/murmur-mcp" "$BUILT/Contents/MacOS/murmur-mcp"
+
 WAS_RUNNING=no
 if pgrep -f "$DESTINATION/Contents/MacOS/Murmur" >/dev/null; then
     WAS_RUNNING=yes

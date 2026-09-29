@@ -8,7 +8,10 @@ The vault is the product: a note is a file, and a file can be read whether or no
 happens to be open. There is no port, no lifecycle to coordinate, and nothing that stops
 working when you quit the app.
 
-## Build it
+The server ships inside the app bundle, so there is nothing to build. Settings has an
+Agents panel with the path and a copy button for each client's config.
+
+## Build it yourself
 
 ```
 swift build -c release --product murmur-mcp
@@ -18,6 +21,12 @@ The binary lands at `.build/release/murmur-mcp`. Copy it somewhere stable if you
 
 ```
 cp .build/release/murmur-mcp /usr/local/bin/
+```
+
+Or just use the one inside the app:
+
+```
+/Applications/Murmur.app/Contents/MacOS/murmur-mcp
 ```
 
 ## Connect it
@@ -62,14 +71,27 @@ writing to without being told twice. Set `MURMUR_VAULT` to point it somewhere el
 | `read_note` | One note whole: thoughts, transcript and summary. Takes a path from `search_notes`. |
 | `list_notes` | Recent notes, newest first, optionally from one folder. |
 | `list_folders` | The folders in the vault. |
-| `create_note` | Writes a new note. Only ever adds. |
+| `create_note` | Writes a new note. Never lands on one that is already there. |
+| `update_note` | Changes an existing note. Only the parts you give change. |
+| `append_to_note` | Adds to the end of a note's thoughts, transcript or summary. |
+| `delete_note` | Moves a note to the vault's trash. |
+| `create_folder` | Makes a folder. |
 
-## What it will not do
+## What this means
 
-There is no tool that deletes, overwrites or edits an existing note, and `create_note`
-never lands on a file that is already there. An agent given this server can add to the
-vault and read from it; it cannot lose anything in it. That is a deliberate limit, and
-there is a test asserting no such tool has quietly appeared.
+Agents have full read and write access to the vault. They can rewrite a note you wrote,
+move it, retag it and delete it. That is deliberate.
+
+Two things keep it survivable, and neither is a restriction on what an agent may ask for:
+
+- **A delete is a move.** `delete_note` puts the file in `notes/.trash`, where Finder can
+  still reach it. Nothing is destroyed.
+- **The vault is a git-friendly folder of Markdown.** If you want an undo history across
+  the board, `git init` in the vault gives you one, and every change an agent makes shows
+  up as a diff.
+
+`update_note` replaces whole sections. `append_to_note` is the safer call when adding to
+a note somebody else wrote, and it is worth telling your agents to prefer it.
 
 Nothing leaves the machine. The server talks over the pipe it was started on.
 
