@@ -1477,6 +1477,10 @@ private struct NoteDetail: View {
                         .frame(width: 28, height: 24)
                 }
                 .buttonStyle(.bordered)
+                // A capsule, like the record pill it sits beside and like every control
+                // this app draws itself. A bordered button's own corner radius is the one
+                // square thing on the row.
+                .buttonBorderShape(.capsule)
                 .help("Copy this note as Markdown")
             }
             .padding(.horizontal, 28)
