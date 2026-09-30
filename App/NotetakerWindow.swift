@@ -1481,6 +1481,9 @@ private struct NoteDetail: View {
             if let problem = model.problem { problemBanner(problem) }
 
             tabBar.padding(.horizontal, 28).padding(.top, 20)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                    Log.event("note.tabbar.size", ["h": "\(Int(size.height))"])
+                }
             Divider()
 
             content
@@ -1685,6 +1688,20 @@ private struct NoteDetail: View {
         }
     }
 
+    /// Reports what the summary tab's own content asks for, before anything tells it to
+    /// fill. The outer measurement cannot tell a view demanding 1549 points from one
+    /// handed 1549 by its parent, and those have opposite fixes.
+    @ViewBuilder private func emptyStateMeasured<Content: View>(
+        @ViewBuilder _ content: () -> Content
+    ) -> some View {
+        content()
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                Log.event("summary.body.size", [
+                    "w": "\(Int(size.width))", "h": "\(Int(size.height))",
+                ])
+            }
+    }
+
     @ViewBuilder private var summaryTab: some View {
         let _ = Log.event("summary.tab", [
             "checked": "\(model.hasCheckedSummariser)",
@@ -1702,6 +1719,7 @@ private struct NoteDetail: View {
             }
             .padding(.top, 8)
         } else if model.note.summary.isEmpty {
+            emptyStateMeasured {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Turn this note into a finished piece: an overview, the key points, what was decided, and who is doing what.")
                     .font(.system(size: 14)).foregroundStyle(.secondary)
@@ -1715,6 +1733,7 @@ private struct NoteDetail: View {
                     .font(.caption).foregroundStyle(.tertiary)
             }
             .padding(.top, 8)
+            }
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 ScrollView {
