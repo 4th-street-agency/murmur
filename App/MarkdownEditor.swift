@@ -62,6 +62,13 @@ struct MarkdownEditor: NSViewRepresentable {
                 .flatMap { MarkdownSyntax.openable($0.url) }
         }
         decorations.follow = { NSWorkspace.shared.open($0) }
+        decorations.copyLink = { url in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        }
+        decorations.removeLink = { [weak coordinator = context.coordinator] in
+            coordinator?.unlink(at: $0)
+        }
         textView.addSubview(decorations)
 
         context.coordinator.textView = textView
@@ -70,6 +77,7 @@ struct MarkdownEditor: NSViewRepresentable {
             coordinator?.emphasise($0)
         }
         handle?.link = { [weak coordinator = context.coordinator] in coordinator?.link() }
+        handle?.unlink = { [weak coordinator = context.coordinator] in coordinator?.unlink() }
         context.coordinator.restyle()
         return scroll
     }
@@ -231,6 +239,23 @@ struct MarkdownEditor: NSViewRepresentable {
             let after = NSRange(location: NSMaxRange(selection), length: 0)
             guard let edit = MarkdownEditing.linking(address, in: textView.string, selection: selection)
                 ?? MarkdownEditing.linking(address, in: textView.string, selection: after)
+            else { return }
+            textView.apply(edit)
+            parent.text = textView.string
+            restyle(edited: NSRange(
+                location: edit.range.location, length: (edit.replacement as NSString).length))
+        }
+
+        /// Takes the link off some words and leaves the words.
+        ///
+        /// A character offset when it came from a link's own menu, and the selection when
+        /// it came from the keyboard. Nothing happens when neither is in a labelled link,
+        /// which includes a bare address: there is nothing hidden there to take off.
+        func unlink(at location: Int? = nil) {
+            guard let textView else { return }
+            let selection = location.map { NSRange(location: $0, length: 0) }
+                ?? textView.selectedRange()
+            guard let edit = MarkdownEditing.unlinking(in: textView.string, selection: selection)
             else { return }
             textView.apply(edit)
             parent.text = textView.string
@@ -404,4 +429,5 @@ struct MarkdownEditor: NSViewRepresentable {
 final class MacEditorHandle {
     var emphasise: ((String) -> Void)?
     var link: (() -> Void)?
+    var unlink: (() -> Void)?
 }

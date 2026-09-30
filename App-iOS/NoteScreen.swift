@@ -22,6 +22,10 @@ struct NoteScreen: View {
     @State private var writing = false
     /// What the caret's line is, so the bar can show which block it is in.
     @State private var block = MarkdownBlock.all[0]
+    /// True when the caret is in a link, so the bar offers to take it off.
+    @State private var inLink = false
+    /// Briefly, after the note is copied.
+    @State private var copied = false
     @State private var editor = EditorHandle()
 
     var body: some View {
@@ -54,19 +58,45 @@ struct NoteScreen: View {
         // half the screen is keyboard.
         .safeAreaInset(edge: .bottom) {
             if writing, tab == .thoughts {
-                BlockBar(current: block) { editor.apply?($0) } emphasise: {
+                BlockBar(current: block, inLink: inLink) { editor.apply?($0) } emphasise: {
                     editor.emphasise?($0)
                 } link: {
                     editor.link?($0)
+                } unlink: {
+                    editor.unlink?()
                 }
             } else {
                 recordBar
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // In the corner, because sending someone a note is something you do with the
+            // whole note rather than with whatever the caret is near.
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { copyNote() } label: {
+                    Label(
+                        "Copy note",
+                        systemImage: copied ? "checkmark" : "document.on.document")
+                }
+            }
+        }
         .onChange(of: model.note) { _, _ in model.noteEdited() }
         .onDisappear { model.closeNote() }
         .task { model.checkSummariser() }
+    }
+
+    /// Puts the note on the pasteboard as Markdown, ready to paste into a message.
+    ///
+    /// Without the front matter the vault keeps, which is how this app finds a note again
+    /// and is clutter to anyone being sent one.
+    private func copyNote() {
+        UIPasteboard.general.string = NoteWriter.shareable(model.note)
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
     }
 
     /// Where the note is filed, what shape it is, and what it is tagged.
@@ -158,7 +188,8 @@ struct NoteScreen: View {
         switch tab {
         case .thoughts:
             MarkdownEditor(
-                text: $model.note.thoughts, isEditing: $writing, block: $block, handle: editor)
+                text: $model.note.thoughts, isEditing: $writing, block: $block,
+                inLink: $inLink, handle: editor)
                 .overlay(alignment: .topLeading) {
                     if model.note.thoughts.isEmpty {
                         Text("Type what matters. Headings and lists are above the keyboard.")

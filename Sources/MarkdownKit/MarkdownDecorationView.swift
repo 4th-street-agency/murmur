@@ -77,6 +77,49 @@ public final class MarkdownDecorationView: NSView {
         return link?(index)
     }
 
+    /// Called with an address to put on the pasteboard.
+    public var copyLink: ((URL) -> Void)?
+
+    /// Called with a character offset inside a link the reader wants rid of.
+    public var removeLink: ((Int) -> Void)?
+
+    /// What was right-clicked, kept between building the menu and choosing from it.
+    private var chosen: (url: URL, location: Int)?
+
+    /// The menu for a link, which is also the only way to reach one without opening it.
+    ///
+    /// A plain click opens, so a link's own words cannot be clicked into or dragged
+    /// across. Without this there is no way to copy an address or take a link off again
+    /// except to arrow into it blind, which is not a way.
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let location = character(at: point), let url = link?(location) else { return nil }
+        chosen = (url, location)
+
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Open Link", action: #selector(openChosen), keyEquivalent: "")
+        menu.addItem(withTitle: "Copy Link", action: #selector(copyChosen), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Remove Link", action: #selector(removeChosen), keyEquivalent: "")
+        for item in menu.items { item.target = self }
+        return menu
+    }
+
+    @objc private func openChosen() {
+        guard let chosen else { return }
+        follow?(chosen.url)
+    }
+
+    @objc private func copyChosen() {
+        guard let chosen else { return }
+        copyLink?(chosen.url)
+    }
+
+    @objc private func removeChosen() {
+        guard let chosen else { return }
+        removeLink?(chosen.location)
+    }
+
     /// The character under a point, but only when the point is really on it.
     ///
     /// `characterIndex(for:)` answers with the nearest character however far away the

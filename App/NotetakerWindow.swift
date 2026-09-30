@@ -1444,6 +1444,9 @@ private struct NoteDetail: View {
     @State private var tab: NoteTab = .thoughts
     @State private var newTag = ""
     @State private var editor = MacEditorHandle()
+    /// Briefly, after the note is copied. A button stuck on a tick stops meaning anything
+    /// the second time it is pressed.
+    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1465,6 +1468,16 @@ private struct NoteDetail: View {
                 RecordPill(phase: model.phase, level: model.level) {
                     model.toggleRecording()
                 }
+
+                // In the corner, because sending someone a note is something you do with
+                // the whole note rather than with whatever the caret is near.
+                Button { copyNote() } label: {
+                    Image(systemName: copied ? "checkmark" : "document.on.document")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 28, height: 24)
+                }
+                .buttonStyle(.bordered)
+                .help("Copy this note as Markdown")
             }
             .padding(.horizontal, 28)
             .padding(.top, 14)
@@ -1527,6 +1540,21 @@ private struct NoteDetail: View {
         // Saving is automatic, so there is no Save button and nothing to forget to press.
         .onChange(of: model.note) { _, _ in model.noteEdited() }
         .onDisappear { model.closeNote() }
+    }
+
+    /// Puts the note on the pasteboard as Markdown, ready to paste into a message.
+    ///
+    /// Without the front matter the vault keeps. `type:` and `date:` are how this app
+    /// finds a note again; to whoever is being sent one they are clutter at the top, and
+    /// in most editors they arrive as a table.
+    private func copyNote() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(NoteWriter.shareable(model.note), forType: .string)
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
     }
 
     /// Where the note is filed and what it is tagged, on one line under the title.
@@ -1673,6 +1701,8 @@ private struct NoteDetail: View {
                                 .keyboardShortcut("i", modifiers: .command)
                             Button("") { editor.link?() }
                                 .keyboardShortcut("k", modifiers: .command)
+                            Button("") { editor.unlink?() }
+                                .keyboardShortcut("k", modifiers: [.command, .shift])
                         }
                         .opacity(0)
                     }

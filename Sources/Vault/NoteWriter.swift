@@ -318,13 +318,16 @@ public actor NoteWriter {
         """
         if !note.tags.isEmpty { front += "\ntags: " + note.tags.joined(separator: ", ") }
         if let style = note.style, !style.isEmpty { front += "\nstyle: " + style }
-        var out = front + """
+        return front + "\n---\n\n" + shareable(note)
+    }
 
-        ---
-
-        # \(note.displayTitle)
-
-        """
+    /// The note on its own, without the front matter the vault keeps.
+    ///
+    /// What you would paste into a message. The `type:` and `date:` lines above are how
+    /// this app finds a note again; to anyone being sent one they are clutter at the top
+    /// of the page, and in most editors they are a table.
+    public static func shareable(_ note: Note) -> String {
+        var out = "# \(note.displayTitle)\n"
         if !note.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             out += "\n## Summary\n\n\(note.summary)\n"
         }

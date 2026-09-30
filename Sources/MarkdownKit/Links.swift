@@ -166,9 +166,10 @@ extension MarkdownEditing {
             .replacingOccurrences(of: " ", with: "%20")
         guard !address.isEmpty else { return nil }
 
-        if let existing = MarkdownSyntax.link(in: text, at: selection.location),
-           NSIntersectionRange(existing.visible, NSRange(
-            location: selection.location, length: max(selection.length, 1))).length > 0 {
+        // Where the selection starts is the whole question, and the lookup answers it:
+        // it only reports a link when that offset is inside the part a reader can see.
+        // A selection starting outside one and running over it is not in it.
+        if let existing = MarkdownSyntax.link(in: text, at: selection.location) {
             // A bare address is its own label, so re-pointing it somewhere else means
             // replacing it. Keeping the old address as the new one's label would leave
             // the note reading as a link to a place it no longer goes.
@@ -199,3 +200,27 @@ extension MarkdownEditing {
             caret: selection.location + (replacement as NSString).length)
     }
 }
+
+extension MarkdownEditing {
+    /// Taking the link off some words and leaving the words.
+    ///
+    /// Only a labelled link can be unlinked, because only a labelled link has anything to
+    /// take off. A bare address is its own label: there is no hidden part to remove, and
+    /// deleting the words would be deleting the address the note was keeping. So this
+    /// answers nil there rather than doing something surprising with it.
+    public static func unlinking(in text: String, selection: NSRange) -> MarkdownEdit? {
+        let string = text as NSString
+        guard selection.location >= 0, selection.length >= 0,
+              selection.location + selection.length <= string.length
+        else { return nil }
+        guard let link = MarkdownSyntax.link(in: text, at: selection.location),
+              !link.hidden.isEmpty
+        else { return nil }
+
+        let label = string.substring(with: link.visible)
+        return MarkdownEdit(
+            range: link.range, replacement: label,
+            caret: link.range.location + (label as NSString).length)
+    }
+}
+

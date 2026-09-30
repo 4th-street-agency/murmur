@@ -18,6 +18,10 @@ struct MarkdownEditor: UIViewRepresentable {
     @Binding var isEditing: Bool
     /// What the caret's line is right now, so the bar can show which one it is.
     @Binding var block: MarkdownBlock
+    /// True when the caret is inside a labelled link, so the bar offers to take it off
+    /// rather than to add another. Reported the same way the block is, because it changes
+    /// for the same reason: the caret moved.
+    @Binding var inLink: Bool
     /// Handed the coordinator's actions, so the bar can drive it.
     var handle: EditorHandle?
     var font: UIFont = .systemFont(ofSize: 17)
@@ -54,6 +58,7 @@ struct MarkdownEditor: UIViewRepresentable {
             coordinator?.emphasise($0)
         }
         handle?.link = { [weak coordinator = context.coordinator] in coordinator?.link($0) }
+        handle?.unlink = { [weak coordinator = context.coordinator] in coordinator?.unlink() }
         context.coordinator.restyle()
         return view
     }
@@ -149,6 +154,20 @@ struct MarkdownEditor: UIViewRepresentable {
             reportBlock()
         }
 
+        /// Takes the link off the words the caret is in, and leaves the words.
+        func unlink() {
+            guard let view = textView,
+                  let edit = MarkdownEditing.unlinking(in: view.text, selection: view.selectedRange)
+            else { return }
+            view.apply(edit)
+            view.selectedRange = NSRange(location: edit.caret, length: 0)
+            parent.text = view.text
+            lengthBeforeEdit = (view.text as NSString).length
+            restyle(edited: NSRange(
+                location: edit.range.location, length: (edit.replacement as NSString).length))
+            reportBlock()
+        }
+
         func textViewDidChange(_ view: UITextView) {
             parent.text = view.text
             // Only the lines that changed, worked out from the caret and the length. See
@@ -186,6 +205,9 @@ struct MarkdownEditor: UIViewRepresentable {
             let line = text.substring(with: text.lineRange(for: NSRange(location: caret, length: 0)))
             let found = MarkdownBlock.current(of: line.hasSuffix("\n") ? String(line.dropLast()) : line)
             if found != parent.block { parent.block = found }
+            // Only a labelled link, because a bare address has nothing hidden to take off.
+            let linked = MarkdownSyntax.link(in: view.text, at: caret).map { !$0.hidden.isEmpty }
+            if linked ?? false != parent.inLink { parent.inLink = linked ?? false }
         }
 
         /// Makes the caret's line into the block that was tapped.
@@ -244,6 +266,7 @@ final class EditorHandle {
     var apply: ((MarkdownBlock) -> Void)?
     var emphasise: ((String) -> Void)?
     var link: ((String) -> Void)?
+    var unlink: (() -> Void)?
 }
 
 /// The block types, in a row above the keyboard.
@@ -253,9 +276,13 @@ final class EditorHandle {
 /// changes the line to it.
 struct BlockBar: View {
     let current: MarkdownBlock
+    /// True when the caret is in a link, which is when the chip offers to remove it.
+    /// Before the closures, so the call site can still pass them trailing.
+    let inLink: Bool
     let pick: (MarkdownBlock) -> Void
     let emphasise: (String) -> Void
     let link: (String) -> Void
+    let unlink: () -> Void
     @State private var asking = false
     @State private var typed = ""
 
@@ -286,8 +313,12 @@ struct BlockBar: View {
                     // than on the line, so they sit apart from the blocks.
                     emphasisChip("Bold", "bold", "**")
                     emphasisChip("Italic", "italic", "*")
-                    Button { askForLink() } label: { plainChip("Link", "link") }
-                        .buttonStyle(.plain)
+                    // One chip rather than two. Adding a link and taking one off are
+                    // never both available: the caret is either in a link or it is not.
+                    Button { inLink ? unlink() : askForLink() } label: {
+                        plainChip(inLink ? "Unlink" : "Link", inLink ? "minus.circle" : "link")
+                    }
+                    .buttonStyle(.plain)
                     Divider().frame(height: 22).padding(.horizontal, 2)
 
                     ForEach(MarkdownBlock.all) { block in
