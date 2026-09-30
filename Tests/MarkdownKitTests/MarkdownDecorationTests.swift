@@ -156,6 +156,8 @@ private func editor(_ text: String, width: CGFloat = 320, height: CGFloat = 120)
     decorations.decorations = MarkdownStyler.decorations(in: text)
     textView.addSubview(decorations)
     textView.layoutManager?.ensureLayout(for: textView.textContainer!)
+    // What drawing does, which is where a click's targets are recorded.
+    decorations.refreshTargets()
     return decorations
 }
 
@@ -294,9 +296,8 @@ private func snapshot(_ view: MarkdownDecorationView) -> NSBitmapImageRep {
 @MainActor
 private func linkEditor(_ text: String, width: CGFloat = 480) -> MarkdownDecorationView {
     let view = editor(text, width: width)
-    view.link = { index in
-        MarkdownSyntax.link(in: text, at: index).flatMap { MarkdownSyntax.openable($0.url) }
-    }
+    view.links = MarkdownStyler.links(in: text)
+    view.refreshTargets()
     return view
 }
 

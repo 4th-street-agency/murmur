@@ -41,8 +41,15 @@ public final class MarkdownDecorationView: NSView {
     /// Called with the character offset of the box that was clicked.
     public var toggle: ((Int) -> Void)?
 
-    /// Asked what the character at an offset links to, if anything.
-    public var link: ((Int) -> URL?)?
+    /// Where the links are, worked out when the text changed rather than when the mouse
+    /// moved. See `MarkdownStyler.links(in:)` for why that distinction is load-bearing.
+    ///
+    /// Asking to redraw is what refreshes where a click lands, since that is recorded
+    /// while drawing. Without this, adding a link to a note whose checkboxes did not
+    /// change would leave the old targets in place until something else redrew.
+    public var links: [PlacedLink] = [] {
+        didSet { if links != oldValue { needsDisplay = true } }
+    }
 
     /// Called with an address the reader clicked.
     public var follow: ((URL) -> Void)?
@@ -51,7 +58,7 @@ public final class MarkdownDecorationView: NSView {
     /// reaches the text underneath and puts the caret where it was aimed.
     override public func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        return box(at: local) == nil && target(at: local) == nil ? nil : self
+        return box(at: local) == nil && placed(at: local) == nil ? nil : self
     }
 
     override public func mouseDown(with event: NSEvent) {
@@ -71,11 +78,41 @@ public final class MarkdownDecorationView: NSView {
         if let url = target(at: point) { follow?(url) }
     }
 
-    /// The address under a point, or nil.
-    func target(at point: NSPoint) -> URL? {
-        guard let index = character(at: point) else { return nil }
-        return link?(index)
+    /// Where the things that take a click are, as of the last time this view drew.
+    ///
+    /// Hit testing asks this and nothing else. It must not ask the layout manager, which
+    /// is the whole lesson of this file: hit testing runs inside the display cycle, and a
+    /// layout manager asked where something is while it is mid-pass walks off the end of
+    /// its line fragments and throws `NSRangeException`. That crashed the app on opening
+    /// any note holding an address, which meeting notes almost always do. Guarding on
+    /// `firstUnlaidCharacterIndex` was tried and is not enough: it reports the text laid
+    /// out while the structures behind it are still moving.
+    ///
+    /// Drawing is the safe place to ask, because `draw` ensures layout before it measures
+    /// anything. So drawing records where everything landed and clicking reads the record.
+    private var targets: (boxes: [(NSRect, Int)], links: [(NSRect, PlacedLink)]) = ([], [])
+
+    /// Rebuilds that record. Only ever called from `draw`, and from tests standing in for
+    /// it, so that every measurement happens where layout is guaranteed.
+    func refreshTargets() {
+        var boxes: [(NSRect, Int)] = []
+        for case let .checkbox(range, _) in decorations {
+            guard let area = rect(of: range) else { continue }
+            // A little wider than it is drawn. A 14 point square is a small target, and
+            // missing it puts the caret in the middle of a marker rather than doing
+            // nothing, which reads as the tick being broken.
+            boxes.append((Self.boxRect(over: area).insetBy(dx: -4, dy: -4), range.location))
+        }
+        targets = (boxes, links.compactMap { link in rect(of: link.visible).map { ($0, link) } })
     }
+
+    /// The link under a point, or nil.
+    func placed(at point: NSPoint) -> PlacedLink? {
+        targets.links.first { $0.0.contains(point) }?.1
+    }
+
+    /// The address under a point, or nil.
+    func target(at point: NSPoint) -> URL? { placed(at: point)?.url }
 
     /// Called with an address to put on the pasteboard.
     public var copyLink: ((URL) -> Void)?
@@ -93,8 +130,8 @@ public final class MarkdownDecorationView: NSView {
     /// except to arrow into it blind, which is not a way.
     override public func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)
-        guard let location = character(at: point), let url = link?(location) else { return nil }
-        chosen = (url, location)
+        guard let link = placed(at: point) else { return nil }
+        chosen = (link.url, link.visible.location)
 
         let menu = NSMenu()
         menu.addItem(withTitle: "Open Link", action: #selector(openChosen), keyEquivalent: "")
@@ -120,41 +157,11 @@ public final class MarkdownDecorationView: NSView {
         removeLink?(chosen.location)
     }
 
-    /// The character under a point, but only when the point is really on it.
-    ///
-    /// `characterIndex(for:)` answers with the nearest character however far away the
-    /// point is, so a click in the empty space to the right of a line comes back as that
-    /// line's last character. Checking the point against that character's own rectangle is
-    /// what turns "nearest" into "on", and without it clicking the blank half of a line
-    /// ending in a link would open it.
-    func character(at point: NSPoint) -> Int? {
-        guard let textView,
-              let layout = textView.layoutManager,
-              let container = textView.textContainer
-        else { return nil }
-        let origin = textView.textContainerOrigin
-        let index = layout.characterIndex(
-            for: NSPoint(x: point.x - origin.x, y: point.y - origin.y),
-            in: container, fractionOfDistanceBetweenInsertionPoints: nil)
-        guard index < (textView.string as NSString).length,
-              let area = rect(of: NSRange(location: index, length: 1)), area.contains(point)
-        else { return nil }
-        return index
-    }
 
     /// The character offset of the checkbox drawn under a point, or nil.
     // Internal rather than private so a test can aim at it without a window.
     func box(at point: NSPoint) -> Int? {
-        for case let .checkbox(range, _) in decorations {
-            guard let area = rect(of: range) else { continue }
-            // A little wider than it is drawn. A 14 point square is a small target, and
-            // missing it puts the caret in the middle of a marker rather than doing
-            // nothing, which reads as the tick being broken.
-            if Self.boxRect(over: area).insetBy(dx: -4, dy: -4).contains(point) {
-                return range.location
-            }
-        }
-        return nil
+        targets.boxes.first { $0.0.contains(point) }?.1
     }
 
     override public func draw(_ dirtyRect: NSRect) {
@@ -164,6 +171,8 @@ public final class MarkdownDecorationView: NSView {
         if let textView, let container = textView.textContainer {
             textView.layoutManager?.ensureLayout(for: container)
         }
+        // Here, where layout has just been ensured, and nowhere else.
+        refreshTargets()
         for decoration in decorations {
             switch decoration {
             case let .checkbox(range, isDone):
@@ -184,7 +193,8 @@ public final class MarkdownDecorationView: NSView {
     func rect(of range: NSRange) -> NSRect? {
         guard let textView,
               let layout = textView.layoutManager,
-              let container = textView.textContainer
+              let container = textView.textContainer,
+              layout.isLaidOut(range)
         else { return nil }
         let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         var box = layout.boundingRect(forGlyphRange: glyphs, in: container)
@@ -274,8 +284,12 @@ public final class MarkdownDecorationView: UIView {
     /// Called with the character offset of the box that was tapped.
     public var toggle: ((Int) -> Void)?
 
-    /// Asked what the character at an offset links to, if anything.
-    public var link: ((Int) -> URL?)?
+    /// Where the links are, worked out when the text changed rather than when a finger
+    /// arrived. See `MarkdownStyler.links(in:)`. Redrawing is what refreshes where a tap
+    /// lands, because that is recorded while drawing.
+    public var links: [PlacedLink] = [] {
+        didSet { if links != oldValue { setNeedsDisplay() } }
+    }
 
     /// Called with an address the reader tapped.
     public var follow: ((URL) -> Void)?
@@ -295,37 +309,33 @@ public final class MarkdownDecorationView: UIView {
         if let url = target(at: point) { follow?(url) }
     }
 
-    /// The address under a point, or nil.
-    func target(at point: CGPoint) -> URL? {
-        guard let index = character(at: point) else { return nil }
-        return link?(index)
+    /// Where the things that take a tap are, as of the last time this view drew. The Mac's
+    /// copy carries the reasoning: measuring during a hit test throws, measuring while
+    /// drawing does not.
+    private var targets: (boxes: [(CGRect, Int)], links: [(CGRect, PlacedLink)]) = ([], [])
+
+    /// Rebuilds that record, from `draw` and from tests standing in for it.
+    func refreshTargets() {
+        var boxes: [(CGRect, Int)] = []
+        for case let .checkbox(range, _) in decorations {
+            guard let box = area(of: range) else { continue }
+            // A finger is wider than a 14 point square, so the target is too.
+            boxes.append((Self.boxRect(over: box).insetBy(dx: -8, dy: -8), range.location))
+        }
+        targets = (boxes, links.compactMap { link in area(of: link.visible).map { ($0, link) } })
     }
 
-    /// The character under a point, but only when the point is really on it. See the Mac's
-    /// copy: the nearest character to a point is not the character at it, and a tap on the
-    /// empty half of a line would otherwise open a link that ends it.
-    func character(at point: CGPoint) -> Int? {
-        guard let textView else { return nil }
-        let inset = textView.textContainerInset
-        let index = textView.layoutManager.characterIndex(
-            for: CGPoint(x: point.x - inset.left, y: point.y - inset.top),
-            in: textView.textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
-        guard index < (textView.text as NSString).length,
-              let box = area(of: NSRange(location: index, length: 1)), box.contains(point)
-        else { return nil }
-        return index
+    /// The link under a point, or nil.
+    func placed(at point: CGPoint) -> PlacedLink? {
+        targets.links.first { $0.0.contains(point) }?.1
     }
+
+    /// The address under a point, or nil.
+    func target(at point: CGPoint) -> URL? { placed(at: point)?.url }
 
     /// The character offset of the checkbox drawn under a point, or nil.
     private func box(at point: CGPoint) -> Int? {
-        for case let .checkbox(range, _) in decorations {
-            guard let area = self.area(of: range) else { continue }
-            // A finger is wider than a 14 point square, so the target is too.
-            if Self.boxRect(over: area).insetBy(dx: -8, dy: -8).contains(point) {
-                return range.location
-            }
-        }
-        return nil
+        targets.boxes.first { $0.0.contains(point) }?.1
     }
 
     @available(*, unavailable)
@@ -339,6 +349,8 @@ public final class MarkdownDecorationView: UIView {
         if let textView {
             textView.layoutManager.ensureLayout(for: textView.textContainer)
         }
+        // Here, where layout has just been ensured, and nowhere else.
+        refreshTargets()
         for decoration in decorations {
             switch decoration {
             case let .checkbox(range, isDone):
@@ -359,6 +371,7 @@ public final class MarkdownDecorationView: UIView {
     func area(of range: NSRange) -> CGRect? {
         guard let textView else { return nil }
         let layout = textView.layoutManager
+        guard layout.isLaidOut(range) else { return nil }
         let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         var box = layout.boundingRect(forGlyphRange: glyphs, in: textView.textContainer)
         guard !box.isEmpty else { return nil }
@@ -445,3 +458,19 @@ public final class DecoratedTextView: UITextView {
 }
 
 #endif
+
+
+extension NSLayoutManager {
+    /// Whether a range has been laid out, asked without causing it to be.
+    ///
+    /// Hit testing runs inside the display cycle, and a note that has not been laid out
+    /// yet has an empty list of line fragments. Asking where a range is walks off the end
+    /// of that list and throws `NSRangeException`, which took the app down every time a
+    /// note was opened. Every question this view asks of the layout goes through here
+    /// first, and the honest answer before a note has been drawn is "not yet": a checkbox
+    /// or a link is not clickable for the one frame before it is on screen, which nobody
+    /// can aim at anyway.
+    func isLaidOut(_ range: NSRange) -> Bool {
+        range.location >= 0 && NSMaxRange(range) <= firstUnlaidCharacterIndex()
+    }
+}

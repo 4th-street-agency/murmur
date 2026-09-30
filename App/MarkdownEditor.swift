@@ -56,11 +56,6 @@ struct MarkdownEditor: NSViewRepresentable {
         decorations.toggle = { [weak coordinator = context.coordinator] in
             coordinator?.toggleBox(at: $0)
         }
-        decorations.link = { [weak coordinator = context.coordinator] index in
-            guard let text = coordinator?.textView?.string else { return nil }
-            return MarkdownSyntax.link(in: text, at: index)
-                .flatMap { MarkdownSyntax.openable($0.url) }
-        }
         decorations.follow = { NSWorkspace.shared.open($0) }
         decorations.copyLink = { url in
             NSPasteboard.general.clearContents()
@@ -197,6 +192,7 @@ struct MarkdownEditor: NSViewRepresentable {
             // In step with the styling, always. These two disagreeing is the one failure
             // that reads as lost text: a hidden marker with nothing drawn over it.
             decorations?.decorations = MarkdownStyler.decorations(in: storage.string)
+            decorations?.links = MarkdownStyler.links(in: storage.string)
         }
 
         /// Nests a list item, or takes a level back. False when Tab should do its own job.

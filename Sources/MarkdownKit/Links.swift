@@ -224,3 +224,53 @@ extension MarkdownEditing {
     }
 }
 
+/// A link's place in a whole note, ready for a view to hit test against.
+public struct PlacedLink: Sendable, Equatable {
+    /// What a reader sees and clicks, in the note's own offsets.
+    public let visible: NSRange
+    /// The whole construct, which is what removing the link replaces.
+    public let whole: NSRange
+    public let url: URL
+}
+
+extension MarkdownStyler {
+    /// Every link in a note, with absolute ranges.
+    ///
+    /// Worked out once when the text changes, not when the mouse moves. Hit testing runs
+    /// inside the display cycle and asking the layout manager to turn a point into a
+    /// character there walks a line-fragment list that may not exist yet, which threw
+    /// `NSRangeException` and took the app down on opening a note. A view that already
+    /// knows the ranges never has to ask.
+    public static func links(in text: String) -> [PlacedLink] {
+        let string = text as NSString
+        var found: [PlacedLink] = []
+        var start = 0
+        var index = 0
+        func consider(_ line: NSRange) {
+            guard line.length > 0 else { return }
+            let content = string.substring(with: line)
+            // Cheap rejection first: a line with no colon and no dot holds no address and
+            // no label, and this runs over the whole note on every edit.
+            guard content.contains(":") || content.contains("](") else { return }
+            for link in MarkdownSyntax.links(in: content) {
+                guard let url = MarkdownSyntax.openable(link.url) else { continue }
+                found.append(PlacedLink(
+                    visible: NSRange(
+                        location: line.location + link.visible.location, length: link.visible.length),
+                    whole: NSRange(
+                        location: line.location + link.range.location, length: link.range.length),
+                    url: url))
+            }
+        }
+        for unit in text.utf16 {
+            if unit == 0x0A {
+                consider(NSRange(location: start, length: index - start))
+                start = index + 1
+            }
+            index += 1
+        }
+        consider(NSRange(location: start, length: index - start))
+        return found
+    }
+}
+

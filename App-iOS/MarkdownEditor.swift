@@ -46,11 +46,6 @@ struct MarkdownEditor: UIViewRepresentable {
         view.decorationView.toggle = { [weak coordinator = context.coordinator] in
             coordinator?.toggleBox(at: $0)
         }
-        view.decorationView.link = { [weak coordinator = context.coordinator] index in
-            guard let text = coordinator?.textView?.text else { return nil }
-            return MarkdownSyntax.link(in: text, at: index)
-                .flatMap { MarkdownSyntax.openable($0.url) }
-        }
         view.decorationView.follow = { UIApplication.shared.open($0) }
         context.coordinator.textView = view
         handle?.apply = { [weak coordinator = context.coordinator] in coordinator?.apply($0) }
@@ -194,6 +189,7 @@ struct MarkdownEditor: UIViewRepresentable {
             // In step with the styling, always. These two disagreeing is the one failure
             // that reads as lost text: a hidden marker with nothing drawn over it.
             view.decorationView.decorations = MarkdownStyler.decorations(in: view.text)
+            view.decorationView.links = MarkdownStyler.links(in: view.text)
             view.setNeedsLayout()
         }
 
