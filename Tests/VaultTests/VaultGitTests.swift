@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import MurmurCore
 import Testing
@@ -139,3 +140,4 @@ private func withARemote(_ body: (VaultGit, URL, URL) throws -> Void) throws {
         #expect(!sync.pull())
     }
 }
+#endif

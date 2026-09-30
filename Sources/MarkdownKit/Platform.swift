@@ -38,4 +38,14 @@ public enum PlatformInk {
     }
 
     public static var code: PlatformColor { .systemPink }
+
+    /// What the system paints a link, so a note agrees with every other app about which
+    /// words can be clicked.
+    public static var link: PlatformColor {
+        #if canImport(AppKit)
+        .linkColor
+        #else
+        .link
+        #endif
+    }
 }

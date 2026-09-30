@@ -286,3 +286,83 @@ private func snapshot(_ view: MarkdownDecorationView) -> NSBitmapImageRep {
     view.click(at: NSPoint(x: 200, y: centreOfBox(view, 0).y))
     #expect(asked.isEmpty)
 }
+
+// MARK: - Clicking a link
+
+/// The same offscreen editor, wired the way both apps wire it: the view asks what a
+/// character links to and the answer comes from `MarkdownSyntax`.
+@MainActor
+private func linkEditor(_ text: String, width: CGFloat = 480) -> MarkdownDecorationView {
+    let view = editor(text, width: width)
+    view.link = { index in
+        MarkdownSyntax.link(in: text, at: index).flatMap { MarkdownSyntax.openable($0.url) }
+    }
+    return view
+}
+
+/// The middle of some text on screen.
+@MainActor
+private func middleOf(_ words: String, in view: MarkdownDecorationView) -> NSPoint {
+    let text = view.textView!.string as NSString
+    let area = view.rect(of: text.range(of: words))!
+    return NSPoint(x: area.midX, y: area.midY)
+}
+
+@MainActor
+@Test func clickingAnAddressFindsWhereItGoes() {
+    let view = linkEditor("see https://example.com now")
+    #expect(view.target(at: middleOf("example", in: view)) == URL(string: "https://example.com"))
+}
+
+@MainActor
+@Test func clickingTheWordsBesideAnAddressFindsNothing() {
+    let view = linkEditor("see https://example.com now")
+    #expect(view.target(at: middleOf("see", in: view)) == nil)
+}
+
+/// The nearest character to a point is not the character at it. Without checking the
+/// point against the character's own rectangle, clicking the empty half of a line that
+/// ends in a link would open it.
+@MainActor
+@Test func clickingTheEmptySpaceAfterALineFindsNothing() {
+    let view = linkEditor("see https://example.com")
+    let end = middleOf("example.com", in: view)
+    #expect(view.target(at: NSPoint(x: end.x + 200, y: end.y)) == nil)
+}
+
+@MainActor
+@Test func clickingALabelFindsTheAddressItHides() {
+    let view = linkEditor("See [the issue](https://example.com/312) today")
+    #expect(view.target(at: middleOf("the issue", in: view))
+        == URL(string: "https://example.com/312"))
+}
+
+@MainActor
+@Test func aClickOnALinkIsFollowedRatherThanTicked() {
+    let view = linkEditor("see https://example.com now")
+    var followed: URL?
+    var ticked: Int?
+    view.follow = { followed = $0 }
+    view.toggle = { ticked = $0 }
+    view.click(at: middleOf("example", in: view))
+    #expect(followed == URL(string: "https://example.com"))
+    #expect(ticked == nil)
+}
+
+/// A checkbox still ticks now that a link shares the same click handler.
+///
+/// This does not prove the order the two are asked in, and it was written as though it
+/// did. Swapping them fails nothing: a box is drawn over a hidden `- [ ]` marker and a
+/// link is painted on visible words, and probing every point across such a line found no
+/// point that is both. The order is arbitrary, and this guards the wiring rather than it.
+@MainActor
+@Test func aClickOnABoxIsStillTickedRatherThanFollowed() {
+    let view = linkEditor("- [ ] see https://example.com")
+    var followed: URL?
+    var ticked: Int?
+    view.follow = { followed = $0 }
+    view.toggle = { ticked = $0 }
+    view.click(at: centreOfBox(view, 0))
+    #expect(ticked == 0)
+    #expect(followed == nil)
+}

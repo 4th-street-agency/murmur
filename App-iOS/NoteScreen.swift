@@ -56,6 +56,8 @@ struct NoteScreen: View {
             if writing, tab == .thoughts {
                 BlockBar(current: block) { editor.apply?($0) } emphasise: {
                     editor.emphasise?($0)
+                } link: {
+                    editor.link?($0)
                 }
             } else {
                 recordBar

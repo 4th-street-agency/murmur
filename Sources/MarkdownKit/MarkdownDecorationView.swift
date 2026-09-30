@@ -41,10 +41,17 @@ public final class MarkdownDecorationView: NSView {
     /// Called with the character offset of the box that was clicked.
     public var toggle: ((Int) -> Void)?
 
-    /// Only a checkbox takes a click. Everywhere else the answer is nil, so the click
+    /// Asked what the character at an offset links to, if anything.
+    public var link: ((Int) -> URL?)?
+
+    /// Called with an address the reader clicked.
+    public var follow: ((URL) -> Void)?
+
+    /// A checkbox or a link takes a click. Everywhere else the answer is nil, so the click
     /// reaches the text underneath and puts the caret where it was aimed.
     override public func hitTest(_ point: NSPoint) -> NSView? {
-        box(at: convert(point, from: superview)) == nil ? nil : self
+        let local = convert(point, from: superview)
+        return box(at: local) == nil && target(at: local) == nil ? nil : self
     }
 
     override public func mouseDown(with event: NSEvent) {
@@ -53,9 +60,43 @@ public final class MarkdownDecorationView: NSView {
 
     /// Split out from `mouseDown` so a test can click without a window to put a mouse
     /// event into. The wiring from a click to an edit is the part worth checking.
+    /// A box is asked about first, though it makes no difference which is: a box is drawn
+    /// over a hidden marker and a link is painted on visible words, and no point on a line
+    /// is both. Probing one character by character found none, so neither order is a rule.
     func click(at point: NSPoint) {
-        guard let location = box(at: point) else { return }
-        toggle?(location)
+        if let location = box(at: point) {
+            toggle?(location)
+            return
+        }
+        if let url = target(at: point) { follow?(url) }
+    }
+
+    /// The address under a point, or nil.
+    func target(at point: NSPoint) -> URL? {
+        guard let index = character(at: point) else { return nil }
+        return link?(index)
+    }
+
+    /// The character under a point, but only when the point is really on it.
+    ///
+    /// `characterIndex(for:)` answers with the nearest character however far away the
+    /// point is, so a click in the empty space to the right of a line comes back as that
+    /// line's last character. Checking the point against that character's own rectangle is
+    /// what turns "nearest" into "on", and without it clicking the blank half of a line
+    /// ending in a link would open it.
+    func character(at point: NSPoint) -> Int? {
+        guard let textView,
+              let layout = textView.layoutManager,
+              let container = textView.textContainer
+        else { return nil }
+        let origin = textView.textContainerOrigin
+        let index = layout.characterIndex(
+            for: NSPoint(x: point.x - origin.x, y: point.y - origin.y),
+            in: container, fractionOfDistanceBetweenInsertionPoints: nil)
+        guard index < (textView.string as NSString).length,
+              let area = rect(of: NSRange(location: index, length: 1)), area.contains(point)
+        else { return nil }
+        return index
     }
 
     /// The character offset of the checkbox drawn under a point, or nil.
@@ -190,15 +231,46 @@ public final class MarkdownDecorationView: UIView {
     /// Called with the character offset of the box that was tapped.
     public var toggle: ((Int) -> Void)?
 
-    /// Only a checkbox takes a tap. Everywhere else this view is not there as far as
+    /// Asked what the character at an offset links to, if anything.
+    public var link: ((Int) -> URL?)?
+
+    /// Called with an address the reader tapped.
+    public var follow: ((URL) -> Void)?
+
+    /// A checkbox or a link takes a tap. Everywhere else this view is not there as far as
     /// touches are concerned, so the tap reaches the text and moves the caret.
     override public func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        box(at: point) != nil
+        box(at: point) != nil || target(at: point) != nil
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        guard let location = box(at: gesture.location(in: self)) else { return }
-        toggle?(location)
+        let point = gesture.location(in: self)
+        if let location = box(at: point) {
+            toggle?(location)
+            return
+        }
+        if let url = target(at: point) { follow?(url) }
+    }
+
+    /// The address under a point, or nil.
+    func target(at point: CGPoint) -> URL? {
+        guard let index = character(at: point) else { return nil }
+        return link?(index)
+    }
+
+    /// The character under a point, but only when the point is really on it. See the Mac's
+    /// copy: the nearest character to a point is not the character at it, and a tap on the
+    /// empty half of a line would otherwise open a link that ends it.
+    func character(at point: CGPoint) -> Int? {
+        guard let textView else { return nil }
+        let inset = textView.textContainerInset
+        let index = textView.layoutManager.characterIndex(
+            for: CGPoint(x: point.x - inset.left, y: point.y - inset.top),
+            in: textView.textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
+        guard index < (textView.text as NSString).length,
+              let box = area(of: NSRange(location: index, length: 1)), box.contains(point)
+        else { return nil }
+        return index
     }
 
     /// The character offset of the checkbox drawn under a point, or nil.
@@ -241,7 +313,7 @@ public final class MarkdownDecorationView: UIView {
     /// Nil when the run has no box, which happens while layout is still catching up with
     /// an edit. Drawing at the origin instead would put a checkbox in the corner of the
     /// note, so it draws nothing and the next pass gets it right.
-    private func area(of range: NSRange) -> CGRect? {
+    func area(of range: NSRange) -> CGRect? {
         guard let textView else { return nil }
         let layout = textView.layoutManager
         let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)

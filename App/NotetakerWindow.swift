@@ -1671,6 +1671,8 @@ private struct NoteDetail: View {
                                 .keyboardShortcut("b", modifiers: .command)
                             Button("") { editor.emphasise?("*") }
                                 .keyboardShortcut("i", modifiers: .command)
+                            Button("") { editor.link?() }
+                                .keyboardShortcut("k", modifiers: .command)
                         }
                         .opacity(0)
                     }

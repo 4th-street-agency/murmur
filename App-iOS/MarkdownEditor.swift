@@ -37,15 +37,23 @@ struct MarkdownEditor: UIViewRepresentable {
         view.smartQuotesType = .no
         view.smartDashesType = .no
         view.autocorrectionType = .default
+        MarkdownStyler.takeOverLinkPainting(of: view)
         view.text = text
         view.decorationView.toggle = { [weak coordinator = context.coordinator] in
             coordinator?.toggleBox(at: $0)
         }
+        view.decorationView.link = { [weak coordinator = context.coordinator] index in
+            guard let text = coordinator?.textView?.text else { return nil }
+            return MarkdownSyntax.link(in: text, at: index)
+                .flatMap { MarkdownSyntax.openable($0.url) }
+        }
+        view.decorationView.follow = { UIApplication.shared.open($0) }
         context.coordinator.textView = view
         handle?.apply = { [weak coordinator = context.coordinator] in coordinator?.apply($0) }
         handle?.emphasise = { [weak coordinator = context.coordinator] in
             coordinator?.emphasise($0)
         }
+        handle?.link = { [weak coordinator = context.coordinator] in coordinator?.link($0) }
         context.coordinator.restyle()
         return view
     }
@@ -94,6 +102,22 @@ struct MarkdownEditor: UIViewRepresentable {
         func textView(
             _ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
         ) -> Bool {
+            // Pasting an address over words makes those words the link. Before the Return
+            // rule below, because a paste is neither a Return nor a caret sitting still.
+            if range.length > 0,
+               case let pasted = text.trimmingCharacters(in: .whitespacesAndNewlines),
+               MarkdownSyntax.openable(pasted) != nil,
+               let edit = MarkdownEditing.linking(pasted, in: view.text, selection: range),
+               let decorated = textView {
+                decorated.apply(edit)
+                decorated.selectedRange = NSRange(location: edit.caret, length: 0)
+                parent.text = decorated.text
+                lengthBeforeEdit = (decorated.text as NSString).length
+                restyle(edited: NSRange(
+                    location: edit.range.location, length: (edit.replacement as NSString).length))
+                reportBlock()
+                return false
+            }
             guard text == "\n", range.length == 0 else { return true }
             guard let edit = ListContinuation.returnPressed(
                 in: view.text, caret: range.location) else { return true }
@@ -106,6 +130,23 @@ struct MarkdownEditor: UIViewRepresentable {
                 length: (edit.replacement as NSString).length))
             reportBlock()
             return false
+        }
+
+        /// Attaches an address to the selection. The Mac's copy carries the reasoning.
+        func link(_ address: String) {
+            guard let view = textView else { return }
+            let selection = view.selectedRange
+            let after = NSRange(location: NSMaxRange(selection), length: 0)
+            guard let edit = MarkdownEditing.linking(address, in: view.text, selection: selection)
+                ?? MarkdownEditing.linking(address, in: view.text, selection: after)
+            else { return }
+            view.apply(edit)
+            view.selectedRange = NSRange(location: edit.caret, length: 0)
+            parent.text = view.text
+            lengthBeforeEdit = (view.text as NSString).length
+            restyle(edited: NSRange(
+                location: edit.range.location, length: (edit.replacement as NSString).length))
+            reportBlock()
         }
 
         func textViewDidChange(_ view: UITextView) {
@@ -202,6 +243,7 @@ struct MarkdownEditor: UIViewRepresentable {
 final class EditorHandle {
     var apply: ((MarkdownBlock) -> Void)?
     var emphasise: ((String) -> Void)?
+    var link: ((String) -> Void)?
 }
 
 /// The block types, in a row above the keyboard.
@@ -213,6 +255,26 @@ struct BlockBar: View {
     let current: MarkdownBlock
     let pick: (MarkdownBlock) -> Void
     let emphasise: (String) -> Void
+    let link: (String) -> Void
+    @State private var asking = false
+    @State private var typed = ""
+
+    /// The address on the pasteboard, or else ask for one.
+    ///
+    /// Copying a link and coming here to use it is the whole of what this button is for,
+    /// so the common path is one tap. `hasURLs` is checked first because reading the
+    /// pasteboard is what shows the "pasted from" banner, and a tap that finds nothing
+    /// should not have cost the reader a notice about it.
+    private func askForLink() {
+        if UIPasteboard.general.hasURLs,
+           let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+           MarkdownSyntax.openable(text) != nil {
+            link(text)
+            return
+        }
+        typed = ""
+        asking = true
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -224,6 +286,8 @@ struct BlockBar: View {
                     // than on the line, so they sit apart from the blocks.
                     emphasisChip("Bold", "bold", "**")
                     emphasisChip("Italic", "italic", "*")
+                    Button { askForLink() } label: { plainChip("Link", "link") }
+                        .buttonStyle(.plain)
                     Divider().frame(height: 22).padding(.horizontal, 2)
 
                     ForEach(MarkdownBlock.all) { block in
@@ -236,6 +300,32 @@ struct BlockBar: View {
             }
         }
         .background(.bar)
+        .alert("Link to", isPresented: $asking) {
+            TextField("https://", text: $typed)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            Button("Cancel", role: .cancel) {}
+            Button("Link") {
+                let address = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !address.isEmpty { link(address) }
+            }
+        } message: {
+            Text("Paste or type a web address.")
+        }
+    }
+
+    /// A chip that acts on the selection rather than naming the caret's block, so it is
+    /// never the lit one.
+    private func plainChip(_ name: String, _ symbol: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 12))
+            Text(name).font(.subheadline)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .foregroundStyle(Color.primary)
+        .background(Capsule().fill(Color(.secondarySystemBackground)))
     }
 
     private func emphasisChip(_ name: String, _ symbol: String, _ marker: String) -> some View {

@@ -1,3 +1,7 @@
+// Running git means running a program, and the phone cannot run one. The whole file is
+// behind this rather than each call, because a `VaultGit` that answered "not connected" on
+// iOS would read like a vault with no remote instead of a platform that cannot ask.
+#if os(macOS)
 import Foundation
 import MurmurCore
 
@@ -88,3 +92,4 @@ public struct VaultGit: Sendable {
         return String(data: data, encoding: .utf8) ?? ""
     }
 }
+#endif

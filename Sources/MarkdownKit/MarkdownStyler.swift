@@ -126,6 +126,81 @@ public enum MarkdownStyler {
     private static func style(
         line: String, at range: NSRange, in storage: NSTextStorage, baseFont: PlatformFont
     ) {
+        block(line: line, at: range, in: storage, baseFont: baseFont)
+        // After the block rules and outside them, because every one of them can contain an
+        // address. A to-do and a heading both return early below, and a link in either used
+        // to come out as plain text for no reason a reader could see.
+        links(in: line, at: range, storage: storage, baseFont: baseFont)
+    }
+
+    /// Addresses, in both the shapes `MarkdownSyntax` knows.
+    ///
+    /// Only what a reader sees is painted. The brackets and the address of a labelled link
+    /// are shrunk to nothing instead of being deleted, so the file stays Markdown and the
+    /// characters keep their place in it, which is measured in `LinkStylingTests`.
+    private static func links(
+        in line: String, at range: NSRange, storage: NSTextStorage, baseFont: PlatformFont
+    ) {
+        for link in MarkdownSyntax.links(in: line) {
+            // A link that cannot be opened is not styled as one. Underlining something in
+            // link blue that does nothing when clicked is worse than leaving it plain, and
+            // an address the note is not allowed to open should not look inviting.
+            guard let url = MarkdownSyntax.openable(link.url) else { continue }
+            let visible = NSRange(
+                location: range.location + link.visible.location, length: link.visible.length)
+            // A finished to-do stays looking finished. Its line is already grey and struck
+            // through, and painting the link inside it link blue left the one bright thing
+            // on the line being the part that was done with. It is still a link; it just
+            // does not shout about it until the box is unticked.
+            let isFinished = visible.length > 0 && storage.attribute(
+                .strikethroughStyle, at: visible.location, effectiveRange: nil) != nil
+            storage.addAttributes(isFinished ? [.link: url] : [
+                .link: url,
+                .foregroundColor: PlatformInk.link,
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+            ], range: visible)
+            for hidden in link.hidden {
+                storage.addAttributes([
+                    .font: PlatformFont.systemFont(ofSize: Self.collapsed),
+                    .foregroundColor: PlatformColor.clear,
+                ], range: NSRange(
+                    location: range.location + hidden.location, length: hidden.length))
+            }
+        }
+    }
+
+    /// Hands link painting to the styler, and takes it off the text view.
+    ///
+    /// A text view paints `.link` ranges itself, from `linkTextAttributes`, on top of
+    /// whatever the storage says. That goes unnoticed until a link sits on a finished
+    /// to-do: the storage says grey and struck through, the view says link blue anyway,
+    /// and the one bright thing left on the line is the part that was done with. Emptying
+    /// it leaves one thing deciding how a link looks.
+    ///
+    /// Found by rendering a note and looking at it. Every attribute was already correct in
+    /// the storage, and the storage is not what is on screen.
+    #if canImport(AppKit)
+    public static func takeOverLinkPainting(of textView: NSTextView) {
+        // The cursor is kept, because it is the only thing telling you a word can be
+        // clicked before you click it. Colour is the part being taken away.
+        textView.linkTextAttributes = [.cursor: NSCursor.pointingHand]
+    }
+    #else
+    public static func takeOverLinkPainting(of textView: UITextView) {
+        textView.linkTextAttributes = [:]
+    }
+    #endif
+
+    /// Small enough to take no room, large enough that TextKit still lays it out.
+    ///
+    /// Clearing the colour alone is what hides a heading's `##`, and it leaves the
+    /// characters their full width. That is fine for two hashes and useless for an
+    /// address: a hidden `https://…` would sit in the line as a gap the length of itself.
+    static let collapsed: CGFloat = 0.01
+
+    private static func block(
+        line: String, at range: NSRange, in storage: NSTextStorage, baseFont: PlatformFont
+    ) {
         // Before headings and bullets both: `---` is neither, and `- - -` would read as a
         // bullet if it were asked second.
         if MarkdownSyntax.isDivider(line) {

@@ -38,6 +38,7 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
+        MarkdownStyler.takeOverLinkPainting(of: textView)
         textView.string = text
 
         scroll.drawsBackground = false
@@ -55,6 +56,12 @@ struct MarkdownEditor: NSViewRepresentable {
         decorations.toggle = { [weak coordinator = context.coordinator] in
             coordinator?.toggleBox(at: $0)
         }
+        decorations.link = { [weak coordinator = context.coordinator] index in
+            guard let text = coordinator?.textView?.string else { return nil }
+            return MarkdownSyntax.link(in: text, at: index)
+                .flatMap { MarkdownSyntax.openable($0.url) }
+        }
+        decorations.follow = { NSWorkspace.shared.open($0) }
         textView.addSubview(decorations)
 
         context.coordinator.textView = textView
@@ -62,6 +69,7 @@ struct MarkdownEditor: NSViewRepresentable {
         handle?.emphasise = { [weak coordinator = context.coordinator] in
             coordinator?.emphasise($0)
         }
+        handle?.link = { [weak coordinator = context.coordinator] in coordinator?.link() }
         context.coordinator.restyle()
         return scroll
     }
@@ -207,6 +215,76 @@ struct MarkdownEditor: NSViewRepresentable {
                 length: (edit.replacement as NSString).length))
         }
 
+        /// Attaches an address to the selection, from the pasteboard or by asking.
+        ///
+        /// The pasteboard first because that is where the address nearly always is: you
+        /// copied it from a browser a moment ago. Asking is the fallback rather than the
+        /// ritual, so the common path is select, press, done.
+        func link() {
+            guard let textView else { return }
+            let selection = textView.selectedRange()
+            guard let address = Self.addressOnPasteboard() ?? Self.askForAddress() else { return }
+            // A selection that cannot be a label, because it spans lines or holds
+            // brackets, falls back to putting the address in on its own after it. That is
+            // the same call with the selection collapsed, so it behaves exactly like
+            // typing an address there, rather than being a second rule that could drift.
+            let after = NSRange(location: NSMaxRange(selection), length: 0)
+            guard let edit = MarkdownEditing.linking(address, in: textView.string, selection: selection)
+                ?? MarkdownEditing.linking(address, in: textView.string, selection: after)
+            else { return }
+            textView.apply(edit)
+            parent.text = textView.string
+            restyle(edited: NSRange(
+                location: edit.range.location, length: (edit.replacement as NSString).length))
+        }
+
+        /// An address sitting on the pasteboard, if what is there is one.
+        private static func addressOnPasteboard() -> String? {
+            guard let text = NSPasteboard.general.string(forType: .string)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                MarkdownSyntax.openable(text) != nil
+            else { return nil }
+            return text
+        }
+
+        /// Asks for an address, for when the pasteboard is not holding one.
+        private static func askForAddress() -> String? {
+            let alert = NSAlert()
+            alert.messageText = "Link to"
+            alert.informativeText = "Paste or type a web address."
+            alert.addButton(withTitle: "Link")
+            alert.addButton(withTitle: "Cancel")
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+            field.placeholderString = "https://"
+            alert.accessoryView = field
+            // So typing goes into the field rather than into the note behind the sheet.
+            alert.window.initialFirstResponder = field
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+            let typed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            return typed.isEmpty ? nil : typed
+        }
+
+        /// Pasting an address over words makes those words the link.
+        ///
+        /// Caught here rather than by subclassing the text view: a paste arrives as a
+        /// replacement like any other, and this is the one place every replacement passes
+        /// through. Typing cannot be mistaken for it, because a typed character is never a
+        /// whole web address.
+        func textView(
+            _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
+        ) -> Bool {
+            guard let pasted = replacementString?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  range.length > 0,
+                  MarkdownSyntax.openable(pasted) != nil,
+                  let edit = MarkdownEditing.linking(pasted, in: textView.string, selection: range)
+            else { return true }
+            textView.apply(edit)
+            parent.text = textView.string
+            restyle(edited: NSRange(
+                location: edit.range.location, length: (edit.replacement as NSString).length))
+            return false
+        }
+
         /// Carries a list down a line, or ends it. False when Return should do its job.
         private func continueList(in textView: NSTextView) -> Bool {
             guard let edit = ListContinuation.returnPressed(
@@ -325,4 +403,5 @@ struct MarkdownEditor: NSViewRepresentable {
 @MainActor
 final class MacEditorHandle {
     var emphasise: ((String) -> Void)?
+    var link: (() -> Void)?
 }
