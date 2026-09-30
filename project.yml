@@ -49,6 +49,8 @@ targets:
         product: Intelligence
       - package: MurmurKit
         product: MurmurMCP
+      - package: MurmurKit
+        product: MurmurUI
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.isaacwinters.murmur

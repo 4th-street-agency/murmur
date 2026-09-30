@@ -3,6 +3,7 @@ import CalendarKit
 import Dictation
 import Intelligence
 import MurmurCore
+import MurmurUI
 import SettingsKit
 import SpeechCore
 import SwiftUI
@@ -1486,17 +1487,24 @@ private struct NoteDetail: View {
                 }
             Divider()
 
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                // Measured, because "the screen is blank" has been guessed at twice and the
-                // logic logs say the view is fine. A size of zero, or one the size of a
-                // continent, is a layout collapse and says so outright.
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                    Log.event("note.content.size", [
-                        "w": "\(Int(size.width))", "h": "\(Int(size.height))",
-                        "tab": tab.rawValue,
-                    ])
-                }
+            // Bounded, so no tab can push the title, the tabs and the sidebar off the top
+            // of the window. `maxHeight: .infinity` below reads like a ceiling and is only
+            // a floor: it grows a small view and does nothing to a view asking for more,
+            // which is how the summary tab asked for 1549 points in a 445 point pane and
+            // took the whole screen with it. See `Bounded`.
+            Bounded {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    // Measured, because "the screen is blank" has been guessed at twice and
+                    // the logic logs say the view is fine. A size of zero, or one the size
+                    // of a continent, is a layout collapse and says so outright.
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                        Log.event("note.content.size", [
+                            "w": "\(Int(size.width))", "h": "\(Int(size.height))",
+                            "tab": tab.rawValue,
+                        ])
+                    }
+            }
                 .padding(.horizontal, 28)
                 .padding(.top, 16)
                 .padding(.bottom, 20)
@@ -1711,14 +1719,28 @@ private struct NoteDetail: View {
         ])
         if !model.hasCheckedSummariser {
             Text("Checking…").font(.callout).foregroundStyle(.tertiary).padding(.top, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
         } else if let reason = model.summariserUnavailableReason {
             // Said plainly rather than leaving a button that does nothing.
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Summaries are unavailable").font(.system(size: 15, weight: .semibold))
-                Text(reason).font(.callout).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Summaries are unavailable").font(.system(size: 15, weight: .semibold))
+                    Text(reason).font(.callout).foregroundStyle(.secondary)
+                }
+                .padding(.top, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.top, 8)
         } else if model.note.summary.isEmpty {
+            // In a scroll view, like the branch that renders a finished summary.
+            //
+            // That branch has one and never misbehaves; this one had none and drove the
+            // note's detail to 1764 points inside a 660 point window, pushing the title,
+            // the tabs and the sidebar off screen. Which view demanded that height was
+            // never established: the same content measures 103 points on its own, and
+            // three guesses at the culprit were each disproved by measuring. A scroll view
+            // makes the question moot, because it accepts whatever height it is offered
+            // and never asks for more, which is why the other branch was always fine.
+            ScrollView {
             emptyStateMeasured {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Turn this note into a finished piece: an overview, the key points, what was decided, and who is doing what.")
@@ -1733,6 +1755,8 @@ private struct NoteDetail: View {
                     .font(.caption).foregroundStyle(.tertiary)
             }
             .padding(.top, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            }
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {
