@@ -1499,6 +1499,20 @@ private struct NoteDetail: View {
                 .padding(.bottom, 20)
                 .task { model.checkSummariser() }
         }
+        // Each layer reports its own size. The content area was measured at 1549 points in
+        // a 445 point window, and three guesses at which view demanded that were all wrong
+        // when measured: the empty state asks for 103, the editor asks for none at all.
+        // Naming the layer is cheaper than another theory.
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            Log.event("note.detail.size", [
+                "w": "\(Int(size.width))", "h": "\(Int(size.height))", "tab": tab.rawValue,
+            ])
+        }
+        .background {
+            // And the window itself, because a window taller than the screen shows its top
+            // corner and nothing else, which is what the blank screenshot looks like.
+            WindowWatcher()
+        }
         // Saving is automatic, so there is no Save button and nothing to forget to press.
         .onChange(of: model.note) { _, _ in model.noteEdited() }
         .onDisappear { model.closeNote() }
@@ -1810,5 +1824,45 @@ private struct TagChip: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
         .background(Capsule().fill(Theme.inset).overlay(Capsule().strokeBorder(Theme.hairline)))
+    }
+}
+
+
+/// Reports the window's own frame whenever it changes.
+///
+/// A SwiftUI view can ask for a size the window then adopts. When that size is larger than
+/// the screen, what is left on screen is the window's top corner: a strip of sidebar and a
+/// field of nothing, which is indistinguishable from a view that failed to draw.
+private struct WindowWatcher: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = Reporter()
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class Reporter: NSView {
+        private var last: NSRect = .zero
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            report()
+        }
+
+        override func layout() {
+            super.layout()
+            report()
+        }
+
+        private func report() {
+            guard let frame = window?.frame, frame != last else { return }
+            last = frame
+            let screen = window?.screen?.visibleFrame.height ?? 0
+            Log.event("window.size", [
+                "w": "\(Int(frame.width))", "h": "\(Int(frame.height))",
+                "screen": "\(Int(screen))",
+                "taller": "\(frame.height > screen)",
+            ])
+        }
     }
 }
