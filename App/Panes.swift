@@ -577,6 +577,11 @@ struct SettingsPane: View {
 /// subscribed schedule. Reminding about all of them trains the user to ignore the card,
 /// which costs more than the reminders are worth.
 private struct CalendarChoice: View {
+    // These were disabled unless reminders were switched on, which was wrong twice over.
+    // This list decides which meetings appear on the Meetings screen at all, not only
+    // which ones interrupt you, so turning reminders off hid meetings with no way left to
+    // bring them back. And even if it only governed reminders, choosing your calendars
+    // before switching them on is the order anyone would do it in.
     @ObservedObject var settings: AppSettings
     @ObservedObject var meetings: MeetingsModel
 
@@ -610,7 +615,6 @@ private struct CalendarChoice: View {
                             }
                         ))
                         .toggleStyle(.switch)
-                        .disabled(!settings.document.remindsBeforeMeetings)
                     }
                 }
             }

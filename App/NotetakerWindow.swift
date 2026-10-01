@@ -1461,6 +1461,7 @@ private struct NoteDetail: View {
                         .frame(width: 28, height: 24)
                 }
                 .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
                 .help("Back to your notes")
 
                 Spacer()
