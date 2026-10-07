@@ -58,11 +58,20 @@ public struct SystemMediaKeySender: MediaKeySending {
 /// Pauses media while a take is being captured.
 ///
 /// The play/pause key is a toggle, not a "pause" command, and nothing on macOS will tell
-/// an unentitled app whether media is playing with complete certainty. The safety property
-/// here is therefore not perfect detection but **balanced toggles**: a resume is sent if
-/// and only if a pause was sent, exactly once each. If the sensor is ever wrong and a
-/// toggle starts something instead of stopping it, the matching toggle stops it again, so
-/// the system always ends a take in the state it began it.
+/// an unentitled app whether media is playing with complete certainty.
+///
+/// This used to rest on **balanced toggles**: a resume sent if and only if a pause was
+/// sent, so that a toggle which started something would be undone by its partner. That
+/// argument is wrong, and holding the dictation key started Music because of it. It
+/// assumes both toggles reach the same application. They need not: the key goes to
+/// whichever app currently owns media keys, and the first toggle can change which app
+/// that is. Pausing what was playing makes something else the media-key target, so the
+/// partner lands elsewhere and the Mac does not come back to where it started.
+///
+/// What is relied on instead is **measurement**. After the pause toggle this watches what
+/// actually happened, and only owes a resume if it saw playback stop. If it sees playback
+/// *start*, the toggle did the opposite of what was asked, so it is undone at once and
+/// nothing is owed. Nothing here assumes where a key went; it reads what changed.
 @MainActor
 public final class SystemMediaPauser: MediaPausing {
     private let sensor: any PlaybackSensing
@@ -86,6 +95,18 @@ public final class SystemMediaPauser: MediaPausing {
 
     /// How long a reading stays worth using.
     private static let notedWindow: TimeInterval = 5
+
+    /// A pause toggle that has been sent and not yet shown to have worked.
+    private var confirmTask: Task<Void, Never>?
+
+    /// How long to watch a toggle for an effect, and how often to look.
+    ///
+    /// Polled rather than slept through, because the answer usually arrives in well under
+    /// the window and waiting out a fixed delay would hold the resume behind it. A second
+    /// is long enough for an application to act on a key it was sent; past that, assuming
+    /// it never will is the safer reading.
+    private static let confirmWindow: Duration = .seconds(1)
+    private static let confirmInterval: Duration = .milliseconds(100)
 
     public init(
         sensor: any PlaybackSensing = CoreAudioPlaybackSensor(),
@@ -129,9 +150,46 @@ public final class SystemMediaPauser: MediaPausing {
             Log.event("media.pause.skipped", ["reason": "nothing playing"])
             return
         }
+        // Owed provisionally. Whether it is really owed is settled by watching what the
+        // toggle does, and a resume waits for that to be settled before it fires.
         owesResume = true
         Log.event("media.pause", ["playing": playing.sorted().joined(separator: ",")])
         keys.sendPlayPause()
+        confirmTask = Task { [weak self] in await self?.confirmPause(of: playing) }
+    }
+
+    /// Watches what the pause toggle did, and undoes it if it did the opposite.
+    ///
+    /// Three outcomes, and only one of them owes a resume:
+    ///
+    /// - Something stopped. The toggle landed where it was meant to, so a resume is owed.
+    /// - Something started. The key reached an application that was not playing and
+    ///   started it, which is the bug this exists for. It is undone immediately, and
+    ///   nothing is owed, because nothing of the user's was paused.
+    /// - Nothing changed. No application acted on the key. Sending another later would be
+    ///   a toggle with no partner, which is how music starts on its own, so nothing is
+    ///   owed either.
+    private func confirmPause(of before: Set<String>) async {
+        let deadline = ContinuousClock.now + Self.confirmWindow
+        while ContinuousClock.now < deadline {
+            try? await Task.sleep(for: Self.confirmInterval)
+            guard !Task.isCancelled else { return }
+            let now = sensor.bundleIDsPlayingOutput()
+            let started = now.subtracting(before)
+            if !started.isEmpty {
+                Log.event("media.pause.undone", [
+                    "started": started.sorted().joined(separator: ","),
+                ])
+                owesResume = false
+                keys.sendPlayPause()
+                return
+            }
+            if !before.subtracting(now).isEmpty { return }
+        }
+        Log.event("media.pause.noEffect", [
+            "stillPlaying": before.sorted().joined(separator: ","),
+        ])
+        owesResume = false
     }
 
     /// Put the music back, after giving the audio route time to recover if it needs to.
@@ -156,6 +214,10 @@ public final class SystemMediaPauser: MediaPausing {
         // A take that never opened a Bluetooth input has nothing to wait for.
         let delay = routeNeedsRecovery ? resumeDelay : .zero
         resumeTask = Task { [weak self] in
+            // Deliberately not waiting on the confirmation. Doing so reads as the careful
+            // thing and changes nothing: `finishResume` checks the debt again when it
+            // runs, so whichever of the two settles first, the other sees the answer. It
+            // was written, then removed when no ordering could be found that it altered.
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             self?.finishResume()
@@ -169,7 +231,14 @@ public final class SystemMediaPauser: MediaPausing {
     }
 
     private func finishResume() {
-        guard owesResume else { return }
+        guard owesResume else {
+            // Reached when watching the pause showed it paused nothing. Logged rather than
+            // returned quietly, because "the music never came back" and "the music was
+            // never stopped" look identical from outside and want different fixes.
+            resumeTask = nil
+            Log.event("media.resume.skipped", ["reason": "the pause turned out to pause nothing"])
+            return
+        }
         owesResume = false
         resumeTask = nil
         Log.event("media.resume")
@@ -181,4 +250,7 @@ public final class SystemMediaPauser: MediaPausing {
 
     /// Test seam: wait for a scheduled resume to run, instead of sleeping in the test.
     func awaitPendingResume() async { await resumeTask?.value }
+
+    /// Test seam: wait for a pause to be confirmed or undone.
+    func awaitPendingConfirmation() async { await confirmTask?.value }
 }

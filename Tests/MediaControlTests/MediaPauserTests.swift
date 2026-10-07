@@ -6,6 +6,30 @@ private struct StubSensor: PlaybackSensing {
     func bundleIDsPlayingOutput() -> Set<String> { playing }
 }
 
+/// A media application that actually answers the key.
+///
+/// The pauser no longer assumes a toggle worked, it watches for the playback to change, so
+/// a sensor that reports the same thing forever describes an application that ignored the
+/// key. That is a real case and has its own tests, but it is not the ordinary one, and
+/// using it as the default made every test here describe a Mac where pausing never works.
+private final class TogglingSensor: PlaybackSensing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _playing: Set<String>
+    private let whenPlaying: Set<String>
+
+    init(_ playing: Set<String>) {
+        _playing = playing
+        whenPlaying = playing
+    }
+
+    func bundleIDsPlayingOutput() -> Set<String> { lock.withLock { _playing } }
+
+    /// What a media application does when the key reaches it.
+    func toggled() {
+        lock.withLock { _playing = _playing.isEmpty ? whenPlaying : [] }
+    }
+}
+
 private final class SpyKeys: MediaKeySending, @unchecked Sendable {
     private let lock = NSLock()
     private var _count = 0
@@ -13,7 +37,12 @@ private final class SpyKeys: MediaKeySending, @unchecked Sendable {
     var count: Int { lock.withLock { _count } }
     /// When the most recent toggle was sent, so a test can pin *when*, not just *whether*.
     var lastSentAt: ContinuousClock.Instant? { lock.withLock { _lastSentAt } }
-    func sendPlayPause() { lock.withLock { _count += 1; _lastSentAt = .now } }
+    /// What the key reaches, when anything does.
+    var reaches: (@Sendable () -> Void)?
+    func sendPlayPause() {
+        lock.withLock { _count += 1; _lastSentAt = .now }
+        reaches?()
+    }
 }
 
 import Foundation
@@ -32,9 +61,10 @@ struct MediaPauserTests {
         playing: Set<String>, enabled: Bool = true, delay: Duration = .zero
     ) -> (SystemMediaPauser, SpyKeys) {
         let keys = SpyKeys()
+        let sensor = TogglingSensor(playing)
+        keys.reaches = { sensor.toggled() }
         return (SystemMediaPauser(
-            sensor: StubSensor(playing: playing), keys: keys, resumeDelay: delay,
-            isEnabled: { enabled }
+            sensor: sensor, keys: keys, resumeDelay: delay, isEnabled: { enabled }
         ), keys)
     }
 
@@ -64,8 +94,14 @@ struct MediaPauserTests {
         #expect(keys.count == 0)
     }
 
-    /// The invariant the whole design rests on.
-    @Test func togglesAreAlwaysBalancedHoweverTheTakeUnfolds() async {
+    /// Balanced toggles, for the case where the pause actually paused something.
+    ///
+    /// This was once "the invariant the whole design rests on", and holding the dictation
+    /// key started Music anyway. Balance alone is not enough on a real Mac, because the two
+    /// toggles need not reach the same application. What the design rests on now is that a
+    /// resume is only owed once playback has been seen to stop; `UndoingAPauseThatStarted`
+    /// below covers the case this one cannot.
+    @Test func togglesAreBalancedWhenThePauseWorked() async {
         for playing in [Set<String>(), ["com.apple.Music"], ["", "com.spotify.client"]] {
             let (pauser, keys) = pauser(playing: playing)
             pauser.pauseForCapture()
@@ -73,7 +109,7 @@ struct MediaPauserTests {
             pauser.resumeAfterCapture(routeNeedsRecovery: true)
             await pauser.awaitPendingResume()
             #expect(keys.count == afterPause * 2,
-                    "every pause toggle needs exactly one resume toggle (playing: \(playing))")
+                    "a pause that stopped something needs exactly one resume (playing: \(playing))")
         }
     }
 
@@ -99,9 +135,10 @@ struct MediaPauserTests {
     @Test func itStillResumesIfTheSettingIsTurnedOffDuringTheTake() async {
         let keys = SpyKeys()
         let enabled = Box(true)
+        let sensor = TogglingSensor(["com.apple.Music"])
+        keys.reaches = { sensor.toggled() }
         let pauser = SystemMediaPauser(
-            sensor: StubSensor(playing: ["com.apple.Music"]), keys: keys, resumeDelay: .zero,
-            isEnabled: { enabled.value }
+            sensor: sensor, keys: keys, resumeDelay: .zero, isEnabled: { enabled.value }
         )
         pauser.pauseForCapture()
         enabled.value = false
@@ -338,4 +375,105 @@ private func pauser(
         #expect(ignored.contains(process), "\(process) would still read as media")
     }
     #expect(ignored.contains("com.apple.PowerChime"))
+}
+
+// MARK: - When the key does not land where it was aimed
+
+/// A Mac where the key reaches an application that was not playing, and starts it.
+///
+/// This is what holding the dictation key did. Something with an open output stream, a
+/// Chromium app in practice, made the sensor report playback; the key went to the app that
+/// owns media keys instead, which was Music, and Music was not playing, so it started.
+private final class SensorThatStartsSomethingElse: PlaybackSensing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var toggles = 0
+    let streaming = "com.example.holds-a-stream"
+    let startedByTheKey = "com.apple.Music"
+
+    func keyWasSent() { lock.withLock { toggles += 1 } }
+
+    func bundleIDsPlayingOutput() -> Set<String> {
+        lock.withLock {
+            // An odd number of keys means the one that got them is playing.
+            toggles % 2 == 1 ? [streaming, startedByTheKey] : [streaming]
+        }
+    }
+}
+
+/// An application that was sent the key and ignored it, so nothing changed at all.
+private struct DeafSensor: PlaybackSensing {
+    let playing: Set<String>
+    func bundleIDsPlayingOutput() -> Set<String> { playing }
+}
+
+@MainActor
+struct UndoingAPauseThatStarted {
+    /// The bug, as a test: the pause started music, so it is put back at once.
+    @Test func aPauseThatStartsSomethingIsUndoneImmediately() async {
+        let keys = SpyKeys()
+        let sensor = SensorThatStartsSomethingElse()
+        keys.reaches = { sensor.keyWasSent() }
+        let pauser = SystemMediaPauser(
+            sensor: sensor, keys: keys, resumeDelay: .zero, isEnabled: { true })
+
+        pauser.pauseForCapture()
+        await pauser.awaitPendingConfirmation()
+        #expect(keys.count == 2, "the toggle that started music must be undone")
+        #expect(sensor.bundleIDsPlayingOutput().contains(sensor.startedByTheKey) == false,
+                "music must not be left playing")
+    }
+
+    /// And nothing is owed afterwards, because nothing of the user's was ever paused.
+    /// Sending a resume here is exactly how music starts on its own.
+    @Test func andNothingIsOwedAfterwards() async {
+        let keys = SpyKeys()
+        let sensor = SensorThatStartsSomethingElse()
+        keys.reaches = { sensor.keyWasSent() }
+        let pauser = SystemMediaPauser(
+            sensor: sensor, keys: keys, resumeDelay: .zero, isEnabled: { true })
+
+        pauser.pauseForCapture()
+        await pauser.awaitPendingConfirmation()
+        pauser.resumeAfterCapture(routeNeedsRecovery: false)
+        await pauser.awaitPendingResume()
+        #expect(keys.count == 2, "a resume here would start music all over again")
+    }
+
+    /// A take shorter than the window the pause is watched over. The resume has to wait for
+    /// the answer rather than fire on a provisional debt.
+    @Test func aTakeThatEndsBeforeTheAnswerArrivesStillOwesNothing() async {
+        let keys = SpyKeys()
+        let sensor = SensorThatStartsSomethingElse()
+        keys.reaches = { sensor.keyWasSent() }
+        let pauser = SystemMediaPauser(
+            sensor: sensor, keys: keys, resumeDelay: .zero, isEnabled: { true })
+
+        pauser.pauseForCapture()
+        // No waiting for the confirmation: the key is released at once, as it is in life.
+        pauser.resumeAfterCapture(routeNeedsRecovery: false)
+        await pauser.awaitPendingResume()
+        await pauser.awaitPendingConfirmation()
+
+        // Both settled before anything is read. Checking the count alone mid-flight passed
+        // whether or not the resume waited its turn, which made this test say nothing: the
+        // extra toggle simply had not landed yet.
+        #expect(keys.count == 2, "the pause and its undo, and nothing more")
+        #expect(sensor.bundleIDsPlayingOutput().contains(sensor.startedByTheKey) == false,
+                "an odd number of toggles leaves music playing, which is the whole bug")
+    }
+
+    /// Nothing acted on the key, so nothing was paused and nothing is owed. Sending the
+    /// other half later would be a toggle with no partner.
+    @Test func aPauseNothingActedOnOwesNothing() async {
+        let keys = SpyKeys()
+        let pauser = SystemMediaPauser(
+            sensor: DeafSensor(playing: ["com.example.holds-a-stream"]),
+            keys: keys, resumeDelay: .zero, isEnabled: { true })
+
+        pauser.pauseForCapture()
+        await pauser.awaitPendingConfirmation()
+        pauser.resumeAfterCapture(routeNeedsRecovery: false)
+        await pauser.awaitPendingResume()
+        #expect(keys.count == 1, "only the pause was sent, and nothing answered it")
+    }
 }
