@@ -127,10 +127,34 @@ public enum MarkdownStyler {
         line: String, at range: NSRange, in storage: NSTextStorage, baseFont: PlatformFont
     ) {
         block(line: line, at: range, in: storage, baseFont: baseFont)
+        hang(line, at: range, in: storage, baseFont: baseFont)
         // After the block rules and outside them, because every one of them can contain an
         // address. A to-do and a heading both return early below, and a link in either used
         // to come out as plain text for no reason a reader could see.
         links(in: line, at: range, storage: storage, baseFont: baseFont)
+    }
+
+    /// Starts a wrapped line where the words start, not where the marker does.
+    ///
+    /// A list item longer than the line used to wrap back to the margin, so its second
+    /// line sat under the bullet instead of under the sentence and read as a new item.
+    /// `headIndent` moves every line after the first, and the first line is already placed
+    /// by the marker's own characters, so nothing else has to change.
+    ///
+    /// Measured in the base font rather than counted in characters: `1. ` and `- ` and
+    /// `- [ ] ` are different widths, and a tab is whatever the font says it is.
+    private static func hang(
+        _ line: String, at range: NSRange, in storage: NSTextStorage, baseFont: PlatformFont
+    ) {
+        // Every list shape at once, including a to-do's whole `- [ ] ` and a quote's `> `,
+        // because `markers` already holds them longest-first. Extending the prefix past a
+        // to-do's box by hand was written here and deleted: it never ran.
+        guard let item = ListContinuation.item(of: line) else { return }
+        let prefix = item.indent + item.marker
+        let style = NSMutableParagraphStyle()
+        style.headIndent = (prefix as NSString)
+            .size(withAttributes: [.font: baseFont]).width
+        storage.addAttribute(.paragraphStyle, value: style, range: range)
     }
 
     /// Addresses, in both the shapes `MarkdownSyntax` knows.
