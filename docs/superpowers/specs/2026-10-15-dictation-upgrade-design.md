@@ -140,7 +140,37 @@ entirely.
 
 </details>
 
-### Phase 2: vocabulary boosting at decode time — now the next piece of work
+### Phase 2: vocabulary boosting — withdrawn, it was measured and cut a month ago
+
+**This phase was wrong too, and for a worse reason than Phase 1: the evidence against it
+was already in this repository and this plan did not read it.**
+
+`docs/superpowers/specs/2026-09-16-refinery-design.md` §1.2, "Vocabulary boosting is slower
+and worse, so it is cut", measured it against a vocabulary of `Murmur` and
+`4th Street Agency`:
+
+| take | transcribe | rescore | result |
+|---|---|---|---|
+| 1.6s | 0.082s | 0.251s | `Let's ship murmur today` became `Let's Murmur` |
+| 6.1s | 0.096s | 0.302s | dropped a word the raw transcript had right |
+
+It cost roughly three times transcription, rewrote whole spans rather than correcting
+terms, made both takes worse, and never applied the capitalisation it was given. The note
+on `VocabularyRule` says the same thing in the source.
+
+That spec set one condition for revisiting: "only if the library changes the rescoring
+contract". It has not. FluidAudio has been pinned at 0.15.7, revision `41540ea`, since
+before the measurement, and `Package.resolved` has not been touched since 15 September.
+
+So the condition is not met and this stays cut. What the September spec found instead, in
+§1.3, is that the accuracy problem is the microphone: takes with real errors were recorded
+through AirPods, where opening the input drops the device to the hands-free profile at
+24kHz. Clean-audio takes transcribed accurately. If dictation accuracy is worth work, that
+is where the evidence points, and it is an input-routing problem rather than a text one.
+
+<details>
+<summary>What the phase originally said</summary>
+
 
 The one place on-device genuinely lags is names, jargon and proper nouns, which is exactly
 what `configureVocabularyBoosting(vocabulary:ctcModels:config:)` exists for. Murmur's
@@ -160,7 +190,15 @@ cached as `parakeet-ctc-110m-coreml`. No download, no change of speech model.
 
 Expected to move the three takes below 0.80 confidence, which is where the errors are.
 
-### Phase 3: decide the tidy stage's future
+</details>
+
+### Phase 3: decide the tidy stage's future — the real first phase
+
+The budget was cut from 2500ms to 800ms on 15 October, which is a guess at where the trade
+sits and is marked as one in the source. The outcome logging now records `timedOut`
+separately, so the next pass can set it on evidence.
+
+
 
 With phases 0 and 1 done, the model pass is correct and off the critical path, and the
 logging says what it actually contributes. Then choose with evidence:

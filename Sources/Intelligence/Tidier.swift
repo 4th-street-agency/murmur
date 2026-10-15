@@ -27,9 +27,19 @@ public struct FoundationModelsTidier: TextTidying {
     ///
     /// Dictation's whole promise is that the words appear. A tidy that has not finished
     /// is not worth waiting on, so this is a ceiling rather than a target.
+    ///
+    /// Cut from 2500ms. At 2500 the measured takes had a median tidy of 1655ms and a p90
+    /// of 2647ms, and a third of them waited the whole budget and then threw the answer
+    /// away, which is the worst way to spend two and a half seconds. Transcription itself
+    /// is about 200ms, so the budget is very nearly the whole wait after the key comes up.
+    ///
+    /// 800 buys a worst case near one second instead of near three. At the distribution
+    /// above it also means most tidies will not finish, which is a real cost and not a
+    /// free one: this is a guess at where the trade sits, pending the outcome logging that
+    /// now records `timedOut` separately. Tune it on that evidence rather than on taste.
     public let budget: Duration
 
-    public init(budget: Duration = .milliseconds(2500)) {
+    public init(budget: Duration = .milliseconds(800)) {
         self.budget = budget
     }
 
