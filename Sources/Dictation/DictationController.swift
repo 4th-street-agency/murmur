@@ -234,10 +234,14 @@ public final class DictationController {
         if !isSecurityRefusal, let tidier {
             pill?.show(.transcribing)
             let startedTidying = Date()
-            text = (try? await tidier.tidy(refined)) ?? refined
+            let outcome = await tidier.tidy(refined)
+            text = outcome.text ?? refined
+            // The outcome by name, not whether the text changed. That older line could
+            // not tell a model correctly returning a clean sentence from one whose answer
+            // was thrown out, so what this stage is worth could not be read off the log.
             Log.event("take.tidied", [
                 "ms": "\(Int(Date().timeIntervalSince(startedTidying) * 1000))",
-                "kept": "\(text != refined)",
+                "outcome": outcome.name,
             ])
         }
         let rawText = (text == transcribed) ? nil : transcribed
