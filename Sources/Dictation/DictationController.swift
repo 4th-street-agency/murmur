@@ -189,6 +189,7 @@ public final class DictationController {
         mediaPauser?.resumeAfterCapture(routeNeedsRecovery: await recorder.usedDegradedInput)
         pill?.show(.transcribing)
 
+        let startedTranscribing = Date()
         let transcription: Transcription
         do {
             transcription = try await transcriber.transcribe(samples)
@@ -202,9 +203,14 @@ public final class DictationController {
         }
 
         let transcribed = transcription.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // How long the words took, and how much audio they came from. Phase 1 of the
+        // dictation plan is a latency change, and this is the number it has to beat;
+        // until now the only timed stage was the one that runs after it.
         Log.event("take.transcribed", [
             "words": "\(transcribed.split(separator: " ").count)",
             "confidence": String(format: "%.2f", transcription.confidence),
+            "ms": "\(Int(Date().timeIntervalSince(startedTranscribing) * 1000))",
+            "audioMs": "\(Int(samples.duration * 1000))",
         ])
 
         // The context is read here, before any refinement or tidying, for two reasons.

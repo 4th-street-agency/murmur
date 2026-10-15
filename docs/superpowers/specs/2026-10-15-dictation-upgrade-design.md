@@ -88,9 +88,40 @@ The live defect. Corrupting notes beats everything else on this list.
 Tests: feed the recorded refusal text through the guard and require rejection; feed real
 tidy results through and require acceptance. Mutation per the repo standard.
 
-### Phase 1: streaming transcription
+### Phase 1: streaming transcription — withdrawn, measured and not worth it
 
-The biggest win available on-device, and the dependency already has it.
+**This phase was wrong and is kept here with its correction rather than deleted.**
+
+It claimed streaming was the biggest win available on-device. That was an assumption. The
+number it rested on, how long transcription actually takes, had never been measured,
+because `take.transcribed` recorded words and confidence and no timing at all.
+
+Measured since, on the model already installed, with real speech from `say` so the decoder
+emits real tokens:
+
+```
+7.0s audio   ->  92ms      26 words
+14.0s audio  -> 104ms      52 words
+27.9s audio  -> 214ms      99 words      RTF 0.008
+model load                 267ms, once
+```
+
+Transcription is about 200ms. The tidy pass is a median 1655ms. Streaming would save
+perhaps 200ms of a roughly 1.9 second wait, and the post-release wait is almost entirely
+the model pass, which streaming does not touch.
+
+Two things that were also assumed here and are now checked. Streaming does not need the
+Parakeet Unified model: `SlidingWindowAsrManager` does pseudo-streaming on the same v2 TDT
+models already installed. And the latency is not hidden in model loading: that is 267ms
+once, not per take.
+
+So the work stands, the conclusion does not. **Latency is the tidy stage, and nothing
+else.** Phase 3 is where that gets decided, and it is the real Phase 1.
+
+<details>
+<summary>What the phase originally said</summary>
+
+The dependency already has it.
 
 `FluidAudio` ships `StreamingUnifiedAsrManager` with `appendAudio`, `processBufferedAudio`,
 `getPartialTranscript` and `finish`. Murmur uses none of it: `ParakeetTranscriber` hands the
@@ -107,12 +138,19 @@ This also removes the argument for the tidy budget: text can be injected as soon
 ready and corrected in place afterwards, taking the model pass off the critical path
 entirely.
 
-### Phase 2: vocabulary boosting at decode time
+</details>
+
+### Phase 2: vocabulary boosting at decode time — now the next piece of work
 
 The one place on-device genuinely lags is names, jargon and proper nouns, which is exactly
 what `configureVocabularyBoosting(vocabulary:ctcModels:config:)` exists for. Murmur's
 current `VocabularyRule` is string replacement after the fact, which can only fix a
 mishearing it was told about in advance and in the exact wrong spelling.
+
+Checked since writing this: it needs nothing new on the machine.
+`SlidingWindowAsrManager.configureVocabularyBoosting(vocabulary:ctcModels:)` runs on the
+same v2 TDT models already installed, and the CTC models it spots keywords with are already
+cached as `parakeet-ctc-110m-coreml`. No download, no change of speech model.
 
 - Feed the existing vocabulary list into the recogniser so the terms are favoured while
   decoding rather than patched afterwards.
