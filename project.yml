@@ -11,12 +11,16 @@ targets:
   Murmur:
     type: application
     platform: macOS
-    sources: [App, Shared]
+    sources:
+      - App
+      - Shared
+      # Icon Composer bundle. One file in Resources; actool compiles it.
+      - path: Icon/murmur.icon
+        buildPhase: resources
     info:
       path: App/Info.plist
       properties:
         CFBundleShortVersionString: "0.1.0"
-        CFBundleIconFile: "AppIcon"
         LSMinimumSystemVersion: "26.0"
         NSMicrophoneUsageDescription: "Murmur listens when you hold the dictation key, and turns what you say into text on this Mac."
         NSCalendarsFullAccessUsageDescription: "Murmur reads your calendar so a meeting note starts with the right title and the right people."
@@ -59,13 +63,19 @@ targets:
         SWIFT_VERSION: "6.0"
         MARKETING_VERSION: "0.1.0"
         CODE_SIGN_IDENTITY: "Murmur Dev"
+        ASSETCATALOG_COMPILER_APPICON_NAME: murmur
 
   # The phone. One feature, the notetaker, on the same packages as the Mac.
   MurmurPhone:
     type: application
     platform: iOS
     deploymentTarget: "26.0"
-    sources: [App-iOS, Shared, Shared-iOS]
+    sources:
+      - App-iOS
+      - Shared
+      - Shared-iOS
+      - path: Icon/murmur.icon
+        buildPhase: resources
     info:
       path: App-iOS/Info.plist
       properties:
@@ -119,7 +129,7 @@ targets:
         # machine yet, so simulator builds pass CODE_SIGNING_ALLOWED=NO instead.
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_APPICON_NAME: murmur
         # Filled in by whoever is signing. App Store Connect will not take a build
         # without a team, and there is no team on this machine.
         DEVELOPMENT_TEAM: $(MURMUR_TEAM_ID)
