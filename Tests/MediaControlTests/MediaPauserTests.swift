@@ -58,13 +58,15 @@ struct MediaPauserTests {
     /// Built with no resume delay: the delay's own behaviour is tested separately, and
     /// every other test is about which toggles are sent, not when.
     private func pauser(
-        playing: Set<String>, enabled: Bool = true, delay: Duration = .zero
+        playing: Set<String>, enabled: Bool = true, delay: Duration = .zero,
+        players: (any PlayerStateReporting)? = nil
     ) -> (SystemMediaPauser, SpyKeys) {
         let keys = SpyKeys()
         let sensor = TogglingSensor(playing)
         keys.reaches = { sensor.toggled() }
         return (SystemMediaPauser(
-            sensor: sensor, keys: keys, resumeDelay: delay, isEnabled: { enabled }
+            sensor: sensor, keys: keys, resumeDelay: delay, players: players,
+            isEnabled: { enabled }
         ), keys)
     }
 
@@ -138,7 +140,8 @@ struct MediaPauserTests {
         let sensor = TogglingSensor(["com.apple.Music"])
         keys.reaches = { sensor.toggled() }
         let pauser = SystemMediaPauser(
-            sensor: sensor, keys: keys, resumeDelay: .zero, isEnabled: { enabled.value }
+            sensor: sensor, keys: keys, resumeDelay: .zero, players: nil,
+            isEnabled: { enabled.value }
         )
         pauser.pauseForCapture()
         enabled.value = false
@@ -283,7 +286,8 @@ private final class SensorThatChangesWhenCapturing: PlaybackSensing, @unchecked 
 private func pauser(
     _ sensor: any PlaybackSensing, _ keys: SpyKeys, enabled: Bool = true
 ) -> SystemMediaPauser {
-    SystemMediaPauser(sensor: sensor, keys: keys, resumeDelay: .zero, isEnabled: { enabled })
+    SystemMediaPauser(
+        sensor: sensor, keys: keys, resumeDelay: .zero, players: nil, isEnabled: { enabled })
 }
 
 @MainActor
@@ -414,7 +418,7 @@ struct UndoingAPauseThatStarted {
         let sensor = SensorThatStartsSomethingElse()
         keys.reaches = { sensor.keyWasSent() }
         let pauser = SystemMediaPauser(
-            sensor: sensor, keys: keys, resumeDelay: .zero, isEnabled: { true })
+            sensor: sensor, keys: keys, resumeDelay: .zero, players: nil, isEnabled: { true })
 
         pauser.pauseForCapture()
         await pauser.awaitPendingConfirmation()
@@ -430,7 +434,7 @@ struct UndoingAPauseThatStarted {
         let sensor = SensorThatStartsSomethingElse()
         keys.reaches = { sensor.keyWasSent() }
         let pauser = SystemMediaPauser(
-            sensor: sensor, keys: keys, resumeDelay: .zero, isEnabled: { true })
+            sensor: sensor, keys: keys, resumeDelay: .zero, players: nil, isEnabled: { true })
 
         pauser.pauseForCapture()
         await pauser.awaitPendingConfirmation()
@@ -446,7 +450,7 @@ struct UndoingAPauseThatStarted {
         let sensor = SensorThatStartsSomethingElse()
         keys.reaches = { sensor.keyWasSent() }
         let pauser = SystemMediaPauser(
-            sensor: sensor, keys: keys, resumeDelay: .zero, isEnabled: { true })
+            sensor: sensor, keys: keys, resumeDelay: .zero, players: nil, isEnabled: { true })
 
         pauser.pauseForCapture()
         // No waiting for the confirmation: the key is released at once, as it is in life.
@@ -468,12 +472,131 @@ struct UndoingAPauseThatStarted {
         let keys = SpyKeys()
         let pauser = SystemMediaPauser(
             sensor: DeafSensor(playing: ["com.example.holds-a-stream"]),
-            keys: keys, resumeDelay: .zero, isEnabled: { true })
+            keys: keys, resumeDelay: .zero, players: nil, isEnabled: { true })
 
         pauser.pauseForCapture()
         await pauser.awaitPendingConfirmation()
         pauser.resumeAfterCapture(routeNeedsRecovery: false)
         await pauser.awaitPendingResume()
         #expect(keys.count == 1, "only the pause was sent, and nothing answered it")
+    }
+}
+
+// MARK: - What the application itself reports
+
+/// Stands in for Music and Spotify: what each last reported, and when.
+@MainActor
+private final class FakePlayers: PlayerStateReporting {
+    private var reports: [String: (state: ReportedPlayerState, at: ContinuousClock.Instant)] = [:]
+
+    func set(_ state: ReportedPlayerState, for bundleID: String) {
+        reports[bundleID] = (state, .now)
+    }
+
+    func latest(for bundleID: String) -> (state: ReportedPlayerState, at: ContinuousClock.Instant)? {
+        reports[bundleID]
+    }
+}
+
+@MainActor
+struct PlayerReportsDecideWhetherAPauseWorked {
+    private let music = "com.apple.Music"
+
+    /// The lag, as a test. Music's output stream outlives its pause, so the sensor reports it
+    /// as playing for the whole window. Only the application's own report shows the pause.
+    @Test func aPauseThatTheStreamHidesIsStillConfirmedAndResumed() async {
+        let players = FakePlayers()
+        let keys = SpyKeys()
+        let music = self.music
+        let pauser = SystemMediaPauser(
+            sensor: DeafSensor(playing: [music]), keys: keys,
+            resumeDelay: .zero, players: players, isEnabled: { true })
+        keys.reaches = { MainActor.assumeIsolated { players.set(.paused, for: music) } }
+
+        pauser.pauseForCapture()
+        await pauser.awaitPendingConfirmation()
+        #expect(keys.count == 1, "only the pause should have been sent")
+
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
+        await pauser.awaitPendingResume()
+        #expect(keys.count == 2, "the paused music must be resumed, which needs its report")
+    }
+
+    /// Music was already paused before the take, and its stream still lists it as playing.
+    /// Toggling would start it, so nothing is sent, and nothing is owed afterwards.
+    @Test func aPlayerThatReportedPausedBeforeTheTakeIsNotToggled() async {
+        let players = FakePlayers()
+        players.set(.paused, for: music)
+        let keys = SpyKeys()
+        let pauser = SystemMediaPauser(
+            sensor: DeafSensor(playing: [music]), keys: keys,
+            resumeDelay: .zero, players: players, isEnabled: { true })
+
+        pauser.pauseForCapture()
+        #expect(keys.count == 0, "a toggle here would start music that was already paused")
+
+        pauser.resumeAfterCapture(routeNeedsRecovery: true)
+        await pauser.awaitPendingResume()
+        #expect(keys.count == 0, "nothing was paused, so nothing is resumed")
+    }
+
+    /// The user started their music again during the take. Resuming would pause it.
+    @Test func aResumeIsSkippedIfThePlayerIsPlayingAgain() async {
+        let players = FakePlayers()
+        let keys = SpyKeys()
+        let music = self.music
+        let pauser = SystemMediaPauser(
+            sensor: DeafSensor(playing: [music]), keys: keys,
+            resumeDelay: .zero, players: players, isEnabled: { true })
+        keys.reaches = { MainActor.assumeIsolated { players.set(.paused, for: music) } }
+
+        pauser.pauseForCapture()
+        await pauser.awaitPendingConfirmation()
+        #expect(keys.count == 1)
+
+        players.set(.playing, for: music)
+        pauser.resumeAfterCapture(routeNeedsRecovery: false)
+        await pauser.awaitPendingResume()
+        #expect(keys.count == 1, "resuming now would pause the music the user just started")
+    }
+
+    /// The key started an application that was not playing. It is undone at once, and nothing
+    /// is resumed afterwards.
+    @Test func aPauseThatReportsSomethingStartedIsUndoneImmediately() async {
+        let players = FakePlayers()
+        let keys = SpyKeys()
+        let music = self.music
+        let pauser = SystemMediaPauser(
+            sensor: DeafSensor(playing: ["com.example.holds-a-stream"]), keys: keys,
+            resumeDelay: .zero, players: players, isEnabled: { true })
+        keys.reaches = {
+            MainActor.assumeIsolated {
+                // Music starts on the first key and stops on the undo.
+                players.set(keys.count % 2 == 1 ? .playing : .paused, for: music)
+            }
+        }
+
+        pauser.pauseForCapture()
+        await pauser.awaitPendingConfirmation()
+        #expect(keys.count == 2, "the key that started music must be undone at once")
+        #expect(players.latest(for: music)?.state == .paused, "music must not be left playing")
+
+        pauser.resumeAfterCapture(routeNeedsRecovery: false)
+        await pauser.awaitPendingResume()
+        #expect(keys.count == 2, "nothing was paused, so nothing is resumed")
+    }
+
+    /// No reporter and no change in the sensor: the existing behaviour, unchanged.
+    @Test func withNoReporterAPauseThatNothingAnswersStillOwesNothing() async {
+        let keys = SpyKeys()
+        let pauser = SystemMediaPauser(
+            sensor: DeafSensor(playing: [music]), keys: keys,
+            resumeDelay: .zero, players: nil, isEnabled: { true })
+
+        pauser.pauseForCapture()
+        await pauser.awaitPendingConfirmation()
+        pauser.resumeAfterCapture(routeNeedsRecovery: false)
+        await pauser.awaitPendingResume()
+        #expect(keys.count == 1, "without a report, an unchanged sensor means no effect")
     }
 }

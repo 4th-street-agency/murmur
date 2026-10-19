@@ -72,15 +72,29 @@ public struct SystemMediaKeySender: MediaKeySending {
 /// actually happened, and only owes a resume if it saw playback stop. If it sees playback
 /// *start*, the toggle did the opposite of what was asked, so it is undone at once and
 /// nothing is owed. Nothing here assumes where a key went; it reads what changed.
+///
+/// Measurement alone misses Music. Its output stream stays open for a while after it pauses,
+/// so the sensor keeps listing it as playing and a pause that did work looks like one that
+/// did nothing. Music and Spotify also post a notification on every change of playback
+/// state, which says what they are doing rather than what reaches the speakers. That report
+/// is the second signal. It is only believed when it is dated after the toggle, so a state
+/// from before the take cannot be mistaken for the answer to it.
 @MainActor
 public final class SystemMediaPauser: MediaPausing {
     private let sensor: any PlaybackSensing
     private let keys: any MediaKeySending
+    private let players: (any PlayerStateReporting)?
     private let isEnabled: @MainActor () -> Bool
     private let resumeDelay: Duration
 
     /// Whether a pause toggle has been sent that still owes a resume toggle.
     private var owesResume = false
+
+    /// When the pause toggle was sent. A report dated before it describes the old state.
+    private var pausedAt: ContinuousClock.Instant?
+
+    /// The applications the pause was confirmed for. A resume puts back exactly these.
+    private var pausedBundles: Set<String> = []
 
     /// A resume that has been asked for but is waiting out `resumeDelay`.
     private var resumeTask: Task<Void, Never>?
@@ -112,11 +126,13 @@ public final class SystemMediaPauser: MediaPausing {
         sensor: any PlaybackSensing = CoreAudioPlaybackSensor(),
         keys: any MediaKeySending = SystemMediaKeySender(),
         resumeDelay: Duration = .milliseconds(1500),
+        players: (any PlayerStateReporting)? = DistributedPlayerStateObserver(),
         isEnabled: @escaping @MainActor () -> Bool
     ) {
         self.sensor = sensor
         self.keys = keys
         self.resumeDelay = resumeDelay
+        self.players = players
         self.isEnabled = isEnabled
     }
 
@@ -144,18 +160,35 @@ public final class SystemMediaPauser: MediaPausing {
             Log.event("media.pause.skipped", ["reason": "turned off in settings"])
             return
         }
-        let playing = usableNote() ?? sensor.bundleIDsPlayingOutput()
+        let heard = usableNote() ?? sensor.bundleIDsPlayingOutput()
         noted = nil
+        // A paused application can keep its output stream open, so the sensor still lists it.
+        // Its own report is the better evidence, and an application that reported paused is
+        // not playing, whatever the stream says.
+        let reportedPaused = heard.filter(reportedNotPlaying)
+        let playing = heard.subtracting(reportedPaused)
+        let reportedPausedText = reportedPaused.sorted().joined(separator: ",")
         guard !playing.isEmpty else {
-            Log.event("media.pause.skipped", ["reason": "nothing playing"])
+            Log.event("media.pause.skipped", [
+                "reason": "nothing playing",
+                "reportedPaused": reportedPausedText,
+            ])
             return
         }
         // Owed provisionally. Whether it is really owed is settled by watching what the
         // toggle does, and a resume waits for that to be settled before it fires.
         owesResume = true
-        Log.event("media.pause", ["playing": playing.sorted().joined(separator: ",")])
+        let sentAt = ContinuousClock.now
+        pausedAt = sentAt
+        pausedBundles = []
+        Log.event("media.pause", [
+            "playing": playing.sorted().joined(separator: ","),
+            "reportedPaused": reportedPausedText,
+        ])
         keys.sendPlayPause()
-        confirmTask = Task { [weak self] in await self?.confirmPause(of: playing) }
+        confirmTask = Task { [weak self] in
+            await self?.confirmPause(of: playing, pausedAt: sentAt)
+        }
     }
 
     /// Watches what the pause toggle did, and undoes it if it did the opposite.
@@ -163,33 +196,66 @@ public final class SystemMediaPauser: MediaPausing {
     /// Three outcomes, and only one of them owes a resume:
     ///
     /// - Something stopped. The toggle landed where it was meant to, so a resume is owed.
+    ///   Either the output went quiet, or the application reported that it had paused.
     /// - Something started. The key reached an application that was not playing and
     ///   started it, which is the bug this exists for. It is undone immediately, and
     ///   nothing is owed, because nothing of the user's was paused.
     /// - Nothing changed. No application acted on the key. Sending another later would be
     ///   a toggle with no partner, which is how music starts on its own, so nothing is
-    ///   owed either.
-    private func confirmPause(of before: Set<String>) async {
-        let deadline = ContinuousClock.now + Self.confirmWindow
-        while ContinuousClock.now < deadline {
-            try? await Task.sleep(for: Self.confirmInterval)
-            guard !Task.isCancelled else { return }
+    ///   owed either. This is only concluded once neither signal has seen anything.
+    private func confirmPause(of before: Set<String>, pausedAt: ContinuousClock.Instant) async {
+        let deadline = pausedAt + Self.confirmWindow
+        let candidates = before.union(DistributedPlayerStateObserver.reportingBundleIDs)
+        while true {
             let now = sensor.bundleIDsPlayingOutput()
-            let started = now.subtracting(before)
+            let reports = Dictionary(uniqueKeysWithValues: candidates.compactMap { bundleID in
+                reported(bundleID, since: pausedAt).map { (bundleID, $0) }
+            })
+
+            let startedByReport = candidates.filter { !before.contains($0) && reports[$0] == .playing }
+            let started = now.subtracting(before).union(startedByReport)
             if !started.isEmpty {
                 Log.event("media.pause.undone", [
                     "started": started.sorted().joined(separator: ","),
+                    "via": startedByReport.isEmpty ? "output" : "report",
                 ])
                 owesResume = false
+                pausedBundles = []
                 keys.sendPlayPause()
                 return
             }
-            if !before.subtracting(now).isEmpty { return }
+
+            let stoppedByReport = before.filter { reports[$0] == .paused || reports[$0] == .stopped }
+            let stopped = before.subtracting(now).union(stoppedByReport)
+            if !stopped.isEmpty {
+                pausedBundles = stopped
+                Log.event("media.pause.confirmed", [
+                    "stopped": stopped.sorted().joined(separator: ","),
+                    "via": stoppedByReport.isEmpty ? "output" : "report",
+                ])
+                return
+            }
+
+            guard ContinuousClock.now < deadline else { break }
+            try? await Task.sleep(for: Self.confirmInterval)
+            guard !Task.isCancelled else { return }
         }
         Log.event("media.pause.noEffect", [
             "stillPlaying": before.sorted().joined(separator: ","),
         ])
         owesResume = false
+    }
+
+    /// Whether an application has reported itself as not playing.
+    private func reportedNotPlaying(_ bundleID: String) -> Bool {
+        guard let report = players?.latest(for: bundleID) else { return false }
+        return report.state != .playing
+    }
+
+    /// What `bundleID` reported, but only if it reported at or after `since`.
+    private func reported(_ bundleID: String, since: ContinuousClock.Instant) -> ReportedPlayerState? {
+        guard let report = players?.latest(for: bundleID), report.at >= since else { return nil }
+        return report.state
     }
 
     /// Put the music back, after giving the audio route time to recover if it needs to.
@@ -214,11 +280,12 @@ public final class SystemMediaPauser: MediaPausing {
         // A take that never opened a Bluetooth input has nothing to wait for.
         let delay = routeNeedsRecovery ? resumeDelay : .zero
         resumeTask = Task { [weak self] in
-            // Deliberately not waiting on the confirmation. Doing so reads as the careful
-            // thing and changes nothing: `finishResume` checks the debt again when it
-            // runs, so whichever of the two settles first, the other sees the answer. It
-            // was written, then removed when no ordering could be found that it altered.
             try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            // Waits for the pause to be confirmed. The debt is only real once Murmur's own
+            // toggle has been seen to work, and a take shorter than the watch window would
+            // otherwise resume a pause that is about to be undone.
+            await self?.confirmTask?.value
             guard !Task.isCancelled else { return }
             self?.finishResume()
         }
@@ -239,10 +306,25 @@ public final class SystemMediaPauser: MediaPausing {
             Log.event("media.resume.skipped", ["reason": "the pause turned out to pause nothing"])
             return
         }
+        // The user may have started their music again during the take. Sending the toggle now
+        // would pause it, so the debt is cleared instead.
+        if let pausedAt, playingAgainSince(pausedAt) {
+            owesResume = false
+            pausedBundles = []
+            resumeTask = nil
+            Log.event("media.resume.skipped", ["reason": "already playing again"])
+            return
+        }
         owesResume = false
         resumeTask = nil
         Log.event("media.resume")
         keys.sendPlayPause()
+    }
+
+    /// Whether every application this pause stopped, and that has reported since, is playing.
+    private func playingAgainSince(_ pausedAt: ContinuousClock.Instant) -> Bool {
+        let reports = pausedBundles.compactMap { reported($0, since: pausedAt) }
+        return !reports.isEmpty && reports.allSatisfy { $0 == .playing }
     }
 
     /// The delay this pauser was built with.
