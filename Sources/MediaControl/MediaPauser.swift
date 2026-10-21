@@ -85,6 +85,8 @@ public final class SystemMediaPauser: MediaPausing {
     private let keys: any MediaKeySending
     private let players: (any PlayerStateReporting)?
     private let isEnabled: @MainActor () -> Bool
+    /// Who the key may be pressed for. See `directableByDefault`.
+    private let directable: Set<String>
     private let resumeDelay: Duration
 
     /// Whether a pause toggle has been sent that still owes a resume toggle.
@@ -127,14 +129,27 @@ public final class SystemMediaPauser: MediaPausing {
         keys: any MediaKeySending = SystemMediaKeySender(),
         resumeDelay: Duration = .milliseconds(1500),
         players: (any PlayerStateReporting)? = DistributedPlayerStateObserver(),
+        directable: Set<String> = SystemMediaPauser.directableByDefault,
         isEnabled: @escaping @MainActor () -> Bool
     ) {
         self.sensor = sensor
         self.keys = keys
         self.resumeDelay = resumeDelay
         self.players = players
+        self.directable = directable
         self.isEnabled = isEnabled
     }
+
+    /// The applications this will press the key for.
+    ///
+    /// Deliberately short, and deliberately the ones that report their own playback, which
+    /// is the only way to know whether the press worked. Widening it is a decision to make
+    /// on evidence: a skipped pause logs what was streaming, so a player worth adding turns
+    /// up in the log by name rather than by assumption.
+    public static let directableByDefault: Set<String> = [
+        "com.apple.Music",
+        "com.spotify.client",
+    ]
 
     public func noteWhatIsPlaying() {
         guard !owesResume, isEnabled() else { return }
@@ -172,6 +187,27 @@ public final class SystemMediaPauser: MediaPausing {
             Log.event("media.pause.skipped", [
                 "reason": "nothing playing",
                 "reportedPaused": reportedPausedText,
+            ])
+            return
+        }
+        // And nothing is pressed for an application whose playback cannot be established.
+        //
+        // The key is not addressed to anyone: macOS gives it to whichever application owns
+        // media keys. So pressing it is only reasonable when something is really playing,
+        // and for most of what CoreAudio lists that cannot be known. A browser holds an
+        // output stream open while silent, so it is listed, the key is sent, the browser
+        // takes it because browsers claim media keys, and a tab starts playing. That is
+        // dictation starting music rather than stopping it, which is how this went wrong
+        // three times.
+        //
+        // Measured over this log: the key was sent 26 times for Music and stopped it 19
+        // times, and sent 5 times for a browser helper and stopped it never. Refusing to
+        // press for the unverifiable loses nothing that has ever worked.
+        let verifiable = playing.filter(directable.contains)
+        guard !verifiable.isEmpty else {
+            Log.event("media.pause.skipped", [
+                "reason": "nothing playing that can be verified",
+                "streaming": playing.sorted().joined(separator: ","),
             ])
             return
         }

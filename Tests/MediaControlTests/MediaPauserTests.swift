@@ -418,7 +418,8 @@ struct UndoingAPauseThatStarted {
         let sensor = SensorThatStartsSomethingElse()
         keys.reaches = { sensor.keyWasSent() }
         let pauser = SystemMediaPauser(
-            sensor: sensor, keys: keys, resumeDelay: .zero, players: nil, isEnabled: { true })
+            sensor: sensor, keys: keys, resumeDelay: .zero, players: nil,
+            directable: ["com.example.holds-a-stream", "com.apple.Music"], isEnabled: { true })
 
         pauser.pauseForCapture()
         await pauser.awaitPendingConfirmation()
@@ -434,7 +435,8 @@ struct UndoingAPauseThatStarted {
         let sensor = SensorThatStartsSomethingElse()
         keys.reaches = { sensor.keyWasSent() }
         let pauser = SystemMediaPauser(
-            sensor: sensor, keys: keys, resumeDelay: .zero, players: nil, isEnabled: { true })
+            sensor: sensor, keys: keys, resumeDelay: .zero, players: nil,
+            directable: ["com.example.holds-a-stream", "com.apple.Music"], isEnabled: { true })
 
         pauser.pauseForCapture()
         await pauser.awaitPendingConfirmation()
@@ -450,7 +452,8 @@ struct UndoingAPauseThatStarted {
         let sensor = SensorThatStartsSomethingElse()
         keys.reaches = { sensor.keyWasSent() }
         let pauser = SystemMediaPauser(
-            sensor: sensor, keys: keys, resumeDelay: .zero, players: nil, isEnabled: { true })
+            sensor: sensor, keys: keys, resumeDelay: .zero, players: nil,
+            directable: ["com.example.holds-a-stream", "com.apple.Music"], isEnabled: { true })
 
         pauser.pauseForCapture()
         // No waiting for the confirmation: the key is released at once, as it is in life.
@@ -472,7 +475,8 @@ struct UndoingAPauseThatStarted {
         let keys = SpyKeys()
         let pauser = SystemMediaPauser(
             sensor: DeafSensor(playing: ["com.example.holds-a-stream"]),
-            keys: keys, resumeDelay: .zero, players: nil, isEnabled: { true })
+            keys: keys, resumeDelay: .zero, players: nil,
+            directable: ["com.example.holds-a-stream"], isEnabled: { true })
 
         pauser.pauseForCapture()
         await pauser.awaitPendingConfirmation()
@@ -568,7 +572,8 @@ struct PlayerReportsDecideWhetherAPauseWorked {
         let music = self.music
         let pauser = SystemMediaPauser(
             sensor: DeafSensor(playing: ["com.example.holds-a-stream"]), keys: keys,
-            resumeDelay: .zero, players: players, isEnabled: { true })
+            resumeDelay: .zero, players: players,
+            directable: ["com.example.holds-a-stream"], isEnabled: { true })
         keys.reaches = {
             MainActor.assumeIsolated {
                 // Music starts on the first key and stops on the undo.
@@ -598,5 +603,67 @@ struct PlayerReportsDecideWhetherAPauseWorked {
         pauser.resumeAfterCapture(routeNeedsRecovery: false)
         await pauser.awaitPendingResume()
         #expect(keys.count == 1, "without a report, an unchanged sensor means no effect")
+    }
+}
+
+// MARK: - Not pressing the key for an application nobody can direct
+
+/// The third time this went wrong, as tests.
+///
+/// A browser keeps an output stream open while it sits in silence, so CoreAudio lists it
+/// and the pauser read that as playback. The key is not addressed to anyone: macOS gives
+/// it to whichever application owns media keys, which a browser claims. So the press
+/// reached the browser and started a tab. Measured over one log, the key was sent five
+/// times for a browser helper and stopped it zero times, against nineteen stops for Music.
+@MainActor
+struct OnlyPressingForApplicationsItCanDirect {
+    private let arc = "company.thebrowser.browser.helper"
+    private let music = "com.apple.Music"
+
+    private func pauser(playing: Set<String>) -> (SystemMediaPauser, SpyKeys) {
+        let keys = SpyKeys()
+        return (SystemMediaPauser(
+            sensor: DeafSensor(playing: playing), keys: keys, resumeDelay: .zero,
+            players: nil, isEnabled: { true }
+        ), keys)
+    }
+
+    @Test func aBrowserHoldingAStreamIsNotEnoughToPressAnything() async {
+        let (pauser, keys) = pauser(playing: [arc])
+        pauser.pauseForCapture()
+        await pauser.awaitPendingConfirmation()
+        #expect(keys.count == 0, "pressing here is what started the browser playing")
+    }
+
+    @Test func andNothingIsOwedSoNoKeyArrivesLaterEither() async {
+        let (pauser, keys) = pauser(playing: [arc])
+        pauser.pauseForCapture()
+        await pauser.awaitPendingConfirmation()
+        pauser.resumeAfterCapture(routeNeedsRecovery: false)
+        await pauser.awaitPendingResume()
+        #expect(keys.count == 0)
+    }
+
+    /// The case that has always worked must keep working, or this is a fix that removes
+    /// the feature rather than repairing it.
+    @Test func musicIsStillPaused() async {
+        let (pauser, keys) = pauser(playing: [music])
+        pauser.pauseForCapture()
+        #expect(keys.count == 1)
+    }
+
+    /// One application worth directing is enough. A browser streaming beside Music must
+    /// not veto the pause, or the fix trades one silent failure for another.
+    @Test func aBrowserStreamingBesideMusicDoesNotStopThePause() async {
+        let (pauser, keys) = pauser(playing: [music, arc])
+        pauser.pauseForCapture()
+        #expect(keys.count == 1)
+    }
+
+    /// Spotify, so the list is not one application wide by accident.
+    @Test func spotifyCountsToo() async {
+        let (pauser, keys) = pauser(playing: ["com.spotify.client"])
+        pauser.pauseForCapture()
+        #expect(keys.count == 1)
     }
 }
