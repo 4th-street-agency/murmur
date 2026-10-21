@@ -28,28 +28,26 @@ need() {
 need CFBundleIdentifier
 need CFBundleVersion
 need CFBundleShortVersionString
-# Nested, not top level. Apple looks for it here, and a top-level check reports a false
-# absence, which is exactly the wrong way round for a preflight.
-need "CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName"
 need LSRequiresIPhoneOS
 need ITSAppUsesNonExemptEncryption
 need MinimumOSVersion
 need NSMicrophoneUsageDescription
 
-# An app icon carrying an alpha channel is refused outright.
-ICON="$(dirname "$0")/../App-iOS/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
-if [ -f "$ICON" ]; then
-  if python3 -c "
-import sys
-from PIL import Image
-im = Image.open('$ICON')
-sys.exit(1 if 'A' in im.getbands() or im.size != (1024, 1024) else 0)
-" 2>/dev/null; then
-    echo "ok       app icon is 1024x1024 with no alpha"
-  else
-    echo "PROBLEM  app icon must be 1024x1024 and carry no alpha channel"
-    FAILED=1
-  fi
+# Nested, not top level. Apple looks for the icon name here. The icon itself is
+# compiled from the Icon Composer bundle, so a missing Assets.car means actool
+# never emitted one.
+if [ -f "$APP/Assets.car" ]; then
+  echo "ok       Assets.car"
+else
+  echo "MISSING  Assets.car"
+  FAILED=1
+fi
+ICON_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName" "$PLIST" 2>/dev/null || true)
+if [ "$ICON_NAME" = "murmur" ]; then
+  echo "ok       CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName = murmur"
+else
+  echo "PROBLEM  CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName must be murmur"
+  FAILED=1
 fi
 
 echo
