@@ -1562,9 +1562,15 @@ private struct NoteDetail: View {
         }
     }
 
-    /// Where the note is filed and what it is tagged, on one line under the title.
+    /// Where the note is filed and what it is tagged, under the title.
+    ///
+    /// Wraps rather than scrolling, which is what the phone does. The things beside the
+    /// tags here are controls, and scrolling a control out of sight in a window whose width
+    /// the user chose is a worse answer than using a second line. The delete button stays
+    /// out of the flow so it keeps its corner however many tags there are.
     private var filingRow: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
+            FlowLayout(spacing: 8, lineSpacing: 6) {
             Menu {
                 Button("No folder") { model.move(to: nil) }
                 if !model.folders.isEmpty { Divider() }
@@ -1603,8 +1609,8 @@ private struct NoteDetail: View {
                 .font(.system(size: 12))
                 .frame(width: 80)
                 .onSubmit(addTag)
-
-            Spacer()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             // Out at the end, away from the controls that are used while writing. Command
             // and Delete is what the Finder uses for the same move, and this is the same
@@ -1894,7 +1900,10 @@ private struct TagChip: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Text("#\(tag)").font(.system(size: 11))
+            // One line, at the width the word needs. Without this a narrow row takes its
+            // space back out of the chips, and a chip gives it up a character at a time:
+            // `#sdgds` came out stacked vertically, six lines tall.
+            Text("#\(tag)").font(.system(size: 11)).lineLimit(1)
             Button(action: remove) {
                 Image(systemName: "xmark").font(.system(size: 7, weight: .bold))
             }
@@ -1903,6 +1912,7 @@ private struct TagChip: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
+        .fixedSize()
         .background(Capsule().fill(Theme.inset).overlay(Capsule().strokeBorder(Theme.hairline)))
     }
 }
