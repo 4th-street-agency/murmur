@@ -384,10 +384,17 @@ struct SettingsPane: View {
                 }
                 SettingsRow(
                     title: "Record my microphone in notes",
-                    detail: "On for meetings, so a note captures both sides. Worth turning off when you are only listening: opening the microphone on a Bluetooth headset drops its playback to mono at half the rate while recording.",
-                    showsDivider: false
+                    detail: "On for meetings, so a note captures both sides. Worth turning off when you are only listening: opening the microphone on a Bluetooth headset drops its playback to mono at half the rate while recording."
                 ) {
                     Toggle("", isOn: $settings.document.recordsMicrophoneInNotes)
+                        .toggleStyle(.switch)
+                }
+                SettingsRow(
+                    title: "Stop recording when the call ends",
+                    detail: "For notes started from the calendar. Murmur watches the app the call is in for as long as it holds the microphone, and stops the recording once it has let go and stayed let go. Nothing is keyed to the meeting's end time, so a meeting running long is fine, and a lull in the conversation is not mistaken for the end.",
+                    showsDivider: false
+                ) {
+                    Toggle("", isOn: $settings.document.stopsRecordingWhenMeetingEnds)
                         .toggleStyle(.switch)
                 }
             }

@@ -2,6 +2,7 @@ import AudioCapture
 import CalendarKit
 import Dictation
 import Intelligence
+import MediaControl
 import MurmurCore
 import MurmurUI
 import SettingsKit
@@ -47,6 +48,13 @@ final class NotetakerModel: ObservableObject {
     /// Separate from `phase` because a failure is not a state the note is in, it is an
     /// event that happened to it, and it has to survive the phase returning to idle.
     @Published var problem: String?
+    /// Something happened that the user did not ask for and should know about. Nil the
+    /// rest of the time.
+    ///
+    /// Separate from `problem` because the one thing this carries is not a failure. A
+    /// recording that stopped itself when the call ended is the feature working, and
+    /// saying so with a warning triangle would read as something having gone wrong.
+    @Published var notice: String?
     @Published private(set) var level: Float = 0
 
     var isRecording: Bool { phase == .recording }
@@ -55,6 +63,9 @@ final class NotetakerModel: ObservableObject {
     /// recording without relaunching the app.
     var vaultRoot: URL = DictationSettings.defaultVaultRoot { didSet { refresh() } }
     var includesMicrophone = true
+    /// Whether a meeting note's recording stops itself when the call ends. From settings,
+    /// so turning it off applies to the next recording without relaunching.
+    var stopsWhenMeetingEnds = true
 
     @Published private(set) var isSummarising = false
     /// Why summaries are unavailable, or nil when they work.
@@ -74,6 +85,7 @@ final class NotetakerModel: ObservableObject {
     private var autosave: Task<Void, Never>?
 
     private var recorder: SystemAudioRecorder?
+    private var meetingWatcher: MeetingEndWatcher?
     private let transcriber: Transcriber
     private let summarizer = FoundationModelsSummarizer()
 
@@ -136,6 +148,7 @@ final class NotetakerModel: ObservableObject {
         isEditing = true
         phase = .idle
         problem = nil
+        notice = nil
     }
 
     /// Begins a note for a meeting, titled and stamped with who is in it.
@@ -155,6 +168,7 @@ final class NotetakerModel: ObservableObject {
         isEditing = true
         phase = .idle
         problem = nil
+        notice = nil
     }
 
     /// Opens a note, including the one currently being recorded.
@@ -183,6 +197,7 @@ final class NotetakerModel: ObservableObject {
         isEditing = true
         if !isRecording { phase = .idle }
         problem = nil
+        notice = nil
     }
 
     /// Leaves the note, writing it first. Called by the back button and by closing.
@@ -357,10 +372,12 @@ final class NotetakerModel: ObservableObject {
         self.recorder = recorder
         do {
             problem = nil
+        notice = nil
             try await recorder.start { [weak self] level in
                 Task { @MainActor in self?.level = level }
             }
             phase = .recording
+            watchForTheEndOfTheCall()
         } catch {
             self.recorder = nil
             phase = .idle
@@ -370,6 +387,7 @@ final class NotetakerModel: ObservableObject {
     }
 
     private func stop() async {
+        stopWatchingForTheEndOfTheCall()
         level = 0
         phase = .transcribing
         guard let recorder else { phase = .idle; return }
@@ -401,6 +419,36 @@ final class NotetakerModel: ObservableObject {
         }
         phase = .idle
         save()
+    }
+
+    /// Watches for the call this note was started for to end, and stops the recording
+    /// when it does.
+    ///
+    /// Only for a note started from the calendar. A note you began yourself has no call
+    /// attached to it, so there is nothing whose ending could be inferred, and inferring
+    /// one anyway would stop a recording on no evidence.
+    ///
+    /// The stop is the same stop the button does: the audio captured so far is
+    /// transcribed and kept. That is also what makes a wrong stop survivable rather than
+    /// final, because pressing record again appends to this same note rather than
+    /// starting a new one, and the notice says so.
+    private func watchForTheEndOfTheCall() {
+        guard startedFromMeeting, stopsWhenMeetingEnds else { return }
+        let watcher = MeetingEndWatcher()
+        watcher.onEnd = { [weak self] in
+            guard let self, self.isRecording else { return }
+            Log.event("record.stopped", ["why": "call ended", "title": self.note.displayTitle])
+            self.notice = "The call ended, so the recording stopped. "
+                + "Press record again to carry on in this note."
+            Task { await self.stop() }
+        }
+        meetingWatcher = watcher
+        watcher.start()
+    }
+
+    private func stopWatchingForTheEndOfTheCall() {
+        meetingWatcher?.stop()
+        meetingWatcher = nil
     }
 
     // MARK: - Summary
@@ -531,6 +579,7 @@ struct NotetakerPane: View {
         .onAppear {
             model.vaultRoot = settings.vaultRoot
             model.includesMicrophone = settings.document.recordsMicrophoneInNotes
+            model.stopsWhenMeetingEnds = settings.document.stopsRecordingWhenMeetingEnds
             model.syncsWithGit = settings.document.syncsVaultWithGit ?? true
             model.refresh()
         }
@@ -545,6 +594,9 @@ struct NotetakerPane: View {
         .onChange(of: settings.vaultRoot) { _, new in model.vaultRoot = new }
         .onChange(of: settings.document.recordsMicrophoneInNotes) { _, new in
             model.includesMicrophone = new
+        }
+        .onChange(of: settings.document.stopsRecordingWhenMeetingEnds) { _, new in
+            model.stopsWhenMeetingEnds = new
         }
     }
 }
@@ -583,6 +635,7 @@ private struct NoteList: View {
             // running is refused from this list, and until this was here the refusal went
             // to a banner on a screen the user was not looking at.
             if let problem = model.problem { problemBanner(problem) }
+            if let notice = model.notice { noticeBanner(notice) }
 
             if selecting { selectionBar }
 
@@ -776,6 +829,34 @@ private struct NoteList: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.rowRadius)
                         .strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1)))
+    }
+
+    /// Something worth knowing that is not a failure, said once and dismissible.
+    ///
+    /// Its own banner rather than reusing the problem one, because a recording that
+    /// stopped itself when the call ended is the thing working. An orange warning
+    /// triangle would say the opposite.
+    private func noticeBanner(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 12))
+            Text(text).font(.system(size: 12))
+            Spacer(minLength: 8)
+            Button {
+                model.notice = nil
+            } label: {
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.rowRadius)
+                .fill(Color.accentColor.opacity(0.10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.rowRadius)
+                        .strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 1)))
     }
 
     /// A failure, said once, and dismissible.
@@ -1498,6 +1579,7 @@ private struct NoteDetail: View {
             filingRow.padding(.horizontal, 28).padding(.top, 10)
 
             if let problem = model.problem { problemBanner(problem) }
+            if let notice = model.notice { noticeBanner(notice) }
 
             tabBar.padding(.horizontal, 28).padding(.top, 20)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
@@ -1630,6 +1712,34 @@ private struct NoteDetail: View {
     private func addTag() {
         model.note.tags = NoteTagging.adding(newTag, to: model.note.tags)
         newTag = ""
+    }
+
+    /// Something worth knowing that is not a failure, said once and dismissible.
+    ///
+    /// Its own banner rather than reusing the problem one, because a recording that
+    /// stopped itself when the call ended is the thing working. An orange warning
+    /// triangle would say the opposite.
+    private func noticeBanner(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 12))
+            Text(text).font(.system(size: 12))
+            Spacer(minLength: 8)
+            Button {
+                model.notice = nil
+            } label: {
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.rowRadius)
+                .fill(Color.accentColor.opacity(0.10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.rowRadius)
+                        .strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 1)))
     }
 
     /// A failure, said once, and dismissible. This is the one thing the old footer status

@@ -11,6 +11,13 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
     public var vaultRoot: URL?
     /// Mix this Mac's microphone into note recordings, so a meeting captures both sides.
     public var recordsMicrophoneInNotes: Bool
+    /// Stop a meeting note's recording by itself once the call it belongs to has ended.
+    ///
+    /// On by default, because the problem it solves happens every time: a recording
+    /// started for a meeting runs on until somebody remembers it. It only ever acts on a
+    /// note started from the calendar, and only after it has watched a call hold the
+    /// microphone, so a note taken nowhere near a call is never touched.
+    public var stopsRecordingWhenMeetingEnds: Bool
     /// Whether the user has been through setup. False on a fresh install.
     public var hasCompletedSetup: Bool
     /// Starting shapes for a note, editable by the user.
@@ -56,6 +63,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         refinery: RefinerySettings = RefinerySettings(),
         vaultRoot: URL? = nil,
         recordsMicrophoneInNotes: Bool = true,
+        stopsRecordingWhenMeetingEnds: Bool = true,
         hasCompletedSetup: Bool = false,
         noteTemplates: [NoteTemplate] = NoteTemplate.defaults,
         noteFolders: [NoteFolder]? = nil,
@@ -73,6 +81,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         self.refinery = refinery
         self.vaultRoot = vaultRoot
         self.recordsMicrophoneInNotes = recordsMicrophoneInNotes
+        self.stopsRecordingWhenMeetingEnds = stopsRecordingWhenMeetingEnds
         self.hasCompletedSetup = hasCompletedSetup
         self.noteTemplates = noteTemplates
         self.noteFolders = noteFolders
@@ -102,6 +111,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
             refinery: try container.decodeIfPresent(RefinerySettings.self, forKey: .refinery) ?? defaults.refinery,
             vaultRoot: try container.decodeIfPresent(URL.self, forKey: .vaultRoot) ?? defaults.vaultRoot,
             recordsMicrophoneInNotes: try container.decodeIfPresent(Bool.self, forKey: .recordsMicrophoneInNotes) ?? defaults.recordsMicrophoneInNotes,
+            stopsRecordingWhenMeetingEnds: try container.decodeIfPresent(Bool.self, forKey: .stopsRecordingWhenMeetingEnds) ?? defaults.stopsRecordingWhenMeetingEnds,
             hasCompletedSetup: try container.decodeIfPresent(Bool.self, forKey: .hasCompletedSetup) ?? defaults.hasCompletedSetup,
             noteTemplates: try container.decodeIfPresent([NoteTemplate].self, forKey: .noteTemplates) ?? defaults.noteTemplates,
             noteFolders: try container.decodeIfPresent([NoteFolder].self, forKey: .noteFolders) ?? defaults.noteFolders,
