@@ -17,6 +17,12 @@ public final class MeetingEndWatcher {
     /// Called when the call has ended. Set by the owner before starting.
     public var onEnd: (@MainActor () -> Void)?
 
+    /// Where the decision has got to.
+    ///
+    /// `.watching` means no call has been seen, so nothing could be stopped yet;
+    /// `.inACall` means one has, and this recording is now being watched for its end.
+    public var state: MeetingEndDetector.State { detector.state }
+
     private let sensor: any MicrophoneSensing
     private let polling: Duration
     private var detector: MeetingEndDetector

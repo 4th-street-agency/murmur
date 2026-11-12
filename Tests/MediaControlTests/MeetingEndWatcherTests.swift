@@ -33,6 +33,32 @@ private struct Timeline {
 @MainActor
 @Suite("Watching a recording for the end of the call it belongs to")
 struct MeetingEndWatcherTests {
+    /// Waits for something to become true, rather than for a number of milliseconds to
+    /// pass.
+    ///
+    /// The loop tests below used to sleep for a budget and then assert. That is a bet that
+    /// a two millisecond poll gets its turn when the test says so, and under a full suite
+    /// it does not: both of them passed alone and failed when the whole suite ran. What
+    /// they are actually about is that the loop looks at all. How long a decision waits is
+    /// the detector's business and is pinned exactly, on a clock a test holds, in
+    /// `MeetingEndDetectorTests`.
+    private func eventually(
+        within timeout: Duration = .seconds(5),
+        _ condition: @MainActor () -> Bool
+    ) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        return condition()
+    }
+
+    /// Long enough that a running loop polling every two milliseconds would certainly have
+    /// looked again. Used only for the assertions that something did *not* happen, where a
+    /// slow machine makes the test pass rather than fail.
+    private static let longEnoughToHaveLooked = Duration.milliseconds(150)
+
     private func watcher(
         _ microphone: StubMicrophone
     ) -> (MeetingEndWatcher, @MainActor () -> Int) {
@@ -89,11 +115,10 @@ struct MeetingEndWatcherTests {
             polling: .milliseconds(2))
         watcher.onEnd = { stops.bump() }
         watcher.start()
-        try await Task.sleep(for: .milliseconds(60))
+        #expect(await eventually { watcher.state == .inACall })
         #expect(stops.value == 0, "a call still holding the microphone was stopped")
         microphone.holders = []
-        try await Task.sleep(for: .milliseconds(120))
-        #expect(stops.value == 1)
+        #expect(await eventually { stops.value == 1 })
     }
 
     /// Deciding is the end of the job. An hour of polling CoreAudio after the meeting is
@@ -105,12 +130,17 @@ struct MeetingEndWatcherTests {
             detector: MeetingEndDetector(
                 arming: .milliseconds(20), settling: .milliseconds(20)),
             polling: .milliseconds(2))
+        var stopped = false
+        watcher.onEnd = { stopped = true }
         watcher.start()
-        try await Task.sleep(for: .milliseconds(60))
+        // Waiting for the call to be recognised, not for a number of milliseconds. Taking
+        // the microphone away before the detector has armed resets it, correctly, and then
+        // nothing ever ends: that race is what made this test fail under a full suite.
+        #expect(await eventually { watcher.state == .inACall })
         microphone.holders = []
-        try await Task.sleep(for: .milliseconds(120))
+        #expect(await eventually { stopped })
         let afterDeciding = microphone.reads
-        try await Task.sleep(for: .milliseconds(60))
+        try await Task.sleep(for: Self.longEnoughToHaveLooked)
         #expect(microphone.reads == afterDeciding)
     }
 
@@ -128,11 +158,14 @@ struct MeetingEndWatcherTests {
         watcher.onEnd = { stops.bump() }
         watcher.start()
         watcher.start()
-        try await Task.sleep(for: .milliseconds(60))
+        #expect(await eventually { watcher.state == .inACall })
         watcher.stop()
+        let afterStopping = microphone.reads
         microphone.holders = []
-        try await Task.sleep(for: .milliseconds(120))
-        #expect(stops.value == 0, "a loop outlived the watcher that was stopped")
+        try await Task.sleep(for: Self.longEnoughToHaveLooked)
+        #expect(microphone.reads == afterStopping,
+                "a loop outlived the watcher that was stopped")
+        #expect(stops.value == 0)
     }
 
     @Test func itLooksNoMoreOnceItHasBeenStopped() async throws {
@@ -145,10 +178,10 @@ struct MeetingEndWatcherTests {
             polling: .milliseconds(2))
         watcher.onEnd = { stops.bump() }
         watcher.start()
-        try await Task.sleep(for: .milliseconds(60))
+        #expect(await eventually { watcher.state == .inACall })
         watcher.stop()
         microphone.holders = []
-        try await Task.sleep(for: .milliseconds(120))
+        try await Task.sleep(for: Self.longEnoughToHaveLooked)
         #expect(stops.value == 0)
     }
 }
