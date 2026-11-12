@@ -319,6 +319,13 @@ struct SettingsPane: View {
     /// Passed in rather than observed, because Settings needs the one line of status and
     /// not the rest of the delegate's changes.
     var delegateStatus: String = ""
+    /// The dictation switch, bound straight to the app delegate rather than to the
+    /// settings document.
+    ///
+    /// The delegate owns the keyboard tap, so it has to be the one that writes this.
+    /// Writing it here instead would leave the menu bar and the tap disagreeing with the
+    /// page, which is the one thing the status line exists to prevent.
+    var dictationEnabled: Binding<Bool> = .constant(true)
     @StateObject private var notifications = NotificationAccess()
     @State private var newFiller = ""
     @State private var launchAtLogin = LoginItem.isEnabled
@@ -352,6 +359,13 @@ struct SettingsPane: View {
             AgentsSettings(settings: settings)
 
             SettingsGroup(title: "Dictation") {
+                SettingsRow(
+                    title: "Dictation",
+                    detail: "Off releases the key back to macOS: Murmur stops watching the keyboard rather than watching it and ignoring you. A take already running is dropped. Also in the menu bar, for turning it off mid-meeting."
+                ) {
+                    Toggle("", isOn: dictationEnabled)
+                        .toggleStyle(.switch)
+                }
                 SettingsRow(title: "Shortcut", detail: "Hold Left Control and speak.") {
                     Text(delegateStatus).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
@@ -362,6 +376,7 @@ struct SettingsPane: View {
                 ) {
                     Toggle("", isOn: $settings.document.pausesMediaDuringDictation)
                         .toggleStyle(.switch)
+                        .disabled(!dictationEnabled.wrappedValue)
                 }
             }
 

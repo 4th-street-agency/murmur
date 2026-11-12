@@ -85,7 +85,14 @@ struct MainWindow: View {
         case .dictionary: DictionaryPane(settings: settings)
         case .snippets: SnippetsPane(settings: settings)
         case .templates: TemplatesPane(settings: settings)
-        case .settings: SettingsPane(settings: settings, meetings: meetings, delegateStatus: delegate.status)
+        case .settings:
+            SettingsPane(
+                settings: settings,
+                meetings: meetings,
+                delegateStatus: delegate.status,
+                dictationEnabled: Binding(
+                    get: { delegate.dictationEnabled },
+                    set: { delegate.dictationEnabled = $0 }))
         }
     }
 

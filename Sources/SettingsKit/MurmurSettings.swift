@@ -4,6 +4,13 @@ import Refinery
 
 public struct MurmurSettings: Codable, Sendable, Equatable {
     public var pausesMediaDuringDictation: Bool
+    /// Whether the dictation key is watched at all.
+    ///
+    /// On by default, because dictation is what the app is for. Off means the keyboard tap
+    /// is torn down rather than kept and ignored, so the key goes back to whatever macOS
+    /// does with it and Murmur is not sitting in the event stream for a feature nobody
+    /// asked it to run.
+    public var dictationEnabled: Bool
     public var inputDevice: InputDeviceSetting
     public var refinery: RefinerySettings
     /// Where takes and notes are written. Nil means the default folder, so a user who has
@@ -59,6 +66,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
 
     public init(
         pausesMediaDuringDictation: Bool = true,
+        dictationEnabled: Bool = true,
         inputDevice: InputDeviceSetting = .systemDefault,
         refinery: RefinerySettings = RefinerySettings(),
         vaultRoot: URL? = nil,
@@ -77,6 +85,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         syncsVaultWithGit: Bool? = nil
     ) {
         self.pausesMediaDuringDictation = pausesMediaDuringDictation
+        self.dictationEnabled = dictationEnabled
         self.inputDevice = inputDevice
         self.refinery = refinery
         self.vaultRoot = vaultRoot
@@ -107,6 +116,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         let defaults = MurmurSettings()
         self.init(
             pausesMediaDuringDictation: try container.decodeIfPresent(Bool.self, forKey: .pausesMediaDuringDictation) ?? defaults.pausesMediaDuringDictation,
+            dictationEnabled: try container.decodeIfPresent(Bool.self, forKey: .dictationEnabled) ?? defaults.dictationEnabled,
             inputDevice: try container.decodeIfPresent(InputDeviceSetting.self, forKey: .inputDevice) ?? defaults.inputDevice,
             refinery: try container.decodeIfPresent(RefinerySettings.self, forKey: .refinery) ?? defaults.refinery,
             vaultRoot: try container.decodeIfPresent(URL.self, forKey: .vaultRoot) ?? defaults.vaultRoot,

@@ -103,10 +103,17 @@ private struct MenuContent: View {
         Button("Grant Accessibility…") {
             EventTapHotkeySource.requestAccessibilityPermission()
         }
+        // Above the media switch, because it is the bigger one: with dictation off the
+        // other has nothing to act on.
+        Toggle("Dictation", isOn: Binding(
+            get: { delegate.dictationEnabled },
+            set: { delegate.dictationEnabled = $0 }
+        ))
         Toggle("Pause media while dictating", isOn: Binding(
             get: { delegate.pausesMedia },
             set: { delegate.pausesMedia = $0 }
         ))
+        .disabled(!delegate.dictationEnabled)
         if let device = AudioDevices.current() {
             // Named rather than silently tolerated. A Bluetooth mic in its hands-free
             // profile transcribes noticeably worse, and the cause is invisible otherwise.
@@ -167,17 +174,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
     /// Where the settings document lives, for the menu item that reveals it.
     var settingsFileURL: URL { store.fileURL }
 
-    /// What the menu bar says about itself. A dictation app that silently does nothing is
+    /// What dictation is actually doing. A dictation app that silently does nothing is
     /// indistinguishable from a broken one, so the menu always states the real situation.
-    @Published private(set) var status = "Starting…"
+    ///
+    /// Published as the state rather than as a sentence, so the menu's wording and the
+    /// keyboard tap's existence come from the same value. See `DictationAvailability`.
+    @Published private(set) var availability: DictationAvailability = .starting
+
+    /// The one line the menu bar and Settings show.
+    var status: String { availability.menuText }
+
+    /// Whether the dictation key is watched at all.
+    ///
+    /// Switching it off tears the keyboard tap down rather than keeping it and ignoring
+    /// it, so the key goes back to whatever macOS does with it. Persisted, so it survives
+    /// a relaunch: a switch that quietly turned itself back on would be worse than none.
+    @Published var dictationEnabled: Bool {
+        didSet {
+            guard dictationEnabled != oldValue else { return }
+            persist { $0.dictationEnabled = dictationEnabled }
+            Log.event("dictation.switched", ["on": "\(dictationEnabled)"])
+            if dictationEnabled { start() } else { stopListening() }
+        }
+    }
 
     /// Pause whatever is playing for the duration of a take. Persisted, and read live by
     /// the pauser, so flipping it mid-take still lets a resume that is already owed run.
     @Published var pausesMedia: Bool {
-        didSet {
-            stored.pausesMediaDuringDictation = pausesMedia
-            Log.attempt("settings.save") { try store.save(stored) }
-        }
+        didSet { persist { $0.pausesMediaDuringDictation = pausesMedia } }
+    }
+
+    /// Writes one change through to the settings file, re-reading it first.
+    ///
+    /// `stored` is a snapshot taken at launch, and the Settings window writes the same
+    /// file from a copy of its own. Saving this snapshot therefore put back whatever
+    /// Settings had changed since it was taken, so flipping a menu item could revert a
+    /// vault folder chosen a minute earlier. Re-reading means a write carries its own
+    /// change and nothing else.
+    private func persist(_ change: (inout MurmurSettings) -> Void) {
+        var fresh = store.load()
+        change(&fresh)
+        stored = fresh
+        Log.attempt("settings.save") { try store.save(fresh) }
     }
 
     override init() {
@@ -202,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
         self.store = store
         self.stored = loaded
         self.pausesMedia = loaded.pausesMediaDuringDictation
+        self.dictationEnabled = loaded.dictationEnabled
         super.init()
     }
 
@@ -212,6 +251,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
         MeetingReminders().registerCategory()
         adoptMainWindow()
         reconcileLoginItem()
+        // Reads as `.off` and builds nothing when the switch is off, so a launch with
+        // dictation disabled does not load a speech model for a feature nobody is using.
         start()
     }
 
@@ -225,7 +266,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
         let wanted = store.load().launchesAtLogin
         guard wanted != LoginItem.isEnabled else { return }
         if let problem = LoginItem.setEnabled(wanted) {
-            status = "Could not set launch at login. \(problem)"
+            // Logged rather than shown. This wrote the dictation status line, which
+            // `start()` overwrites in the same run loop turn a few lines later, so the
+            // message has never been readable. The Settings switch reports its own
+            // failures when the user flips it, which is where one is worth seeing.
+            Log.failure("loginItem.reconcile.failed", ["error": problem])
         }
     }
 
@@ -308,9 +353,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
         }
     }
 
+    /// Gets dictation to where it should be, and is safe to call again.
+    ///
+    /// One entry point rather than three, because it is now reached from launch, from the
+    /// permission poll, and from the switch being turned back on, and each of those used
+    /// to need to know how much of the setup had already happened.
     private func start() {
+        guard dictationEnabled else {
+            availability = .off
+            return
+        }
         guard EventTapHotkeySource.hasAccessibilityPermission else {
-            status = "Waiting for Accessibility permission"
+            availability = .needsAccessibility
             EventTapHotkeySource.requestAccessibilityPermission()
             // Poll rather than requiring a relaunch. Previously the app returned here and
             // nothing ever observed the grant, so granting permission left it permanently
@@ -325,7 +379,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
         }
         permissionPoll?.invalidate()
         permissionPoll = nil
+        if controller == nil { buildController() }
+        listen()
+    }
 
+    /// Builds the dictation pipeline. Once per launch: it loads a speech model, so doing
+    /// it again on every flip of the switch would pay that cost for nothing.
+    private func buildController() {
         let transcriber = ParakeetTranscriber(version: .englishOnly)
         let blocked = settings.blockedBundleIDs
         let refinery = Refinery(
@@ -358,18 +418,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
 
         // Pay the model load cost now, so the first take is not slow.
         Task { try? await transcriber.prewarm() }
+    }
 
+    /// Starts watching the keyboard.
+    ///
+    /// Guarded on there being no tap already, because this is reached from the switch as
+    /// well as from launch, and a second tap would leave the first one running with
+    /// nothing holding it.
+    private func listen() {
+        guard let controller, hotkeySource == nil else { return }
         let source = EventTapHotkeySource(key: settings.key) { action in
             Task { @MainActor in await controller.handle(action) }
         }
         do {
             try source.start()
             hotkeySource = source
-            status = "Hold \(settings.key.displayName) to dictate"
+            availability = .listening(settings.key)
         } catch {
             // The tap's error explains why it could not be created. Swallowing it leaves a
             // silently dead app, which is the worst failure this product has.
-            status = "Dictation unavailable: \(error.localizedDescription)"
+            availability = .unavailable(error.localizedDescription)
         }
+    }
+
+    /// Stops watching the keyboard, and lets go of anything the switch interrupted.
+    private func stopListening() {
+        permissionPoll?.invalidate()
+        permissionPoll = nil
+        hotkeySource?.stop()
+        hotkeySource = nil
+        // A take that was running when the switch went off has nowhere to land: the key
+        // that would have committed it is no longer watched, so without this it would hold
+        // the microphone and leave the pill on screen until the app quit.
+        if let controller { Task { await controller.handle(.cancel) } }
+        availability = .off
     }
 }
