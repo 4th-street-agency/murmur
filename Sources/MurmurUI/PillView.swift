@@ -28,6 +28,9 @@ public struct PillView: View {
     /// Drives the capture dot's pulse. Set once when capture starts and left alone;
     /// `repeatForever` does the rest.
     @State private var pulsing = false
+    /// With Reduce Motion on, the halo does not run. The solid red dot says the same thing
+    /// without something moving forever at the edge of the user's eye.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let onCancel: () -> Void
     let onCommit: () -> Void
@@ -65,7 +68,7 @@ public struct PillView: View {
 
     @ViewBuilder private var leading: some View {
         if state.showsLatchControls {
-            button("xmark", Color(white: 0.23), .white, action: onCancel)
+            button("xmark", "Cancel dictation", Color(white: 0.23), .white, action: onCancel)
         } else {
             statusDot
         }
@@ -82,7 +85,7 @@ public struct PillView: View {
         let red = Color(red: 1, green: 0.23, blue: 0.19)
 
         ZStack {
-            if capturing {
+            if capturing, !reduceMotion {
                 Circle()
                     .fill(red)
                     .frame(width: dotSize, height: dotSize)
@@ -117,9 +120,9 @@ public struct PillView: View {
     }
     @ViewBuilder private var trailing: some View {
         if state.showsLatchControls {
-            button("checkmark", .white, .black, action: onCommit)
+            button("checkmark", "Finish and type", .white, .black, action: onCommit)
         } else if let text = state.copyableText {
-            button("square.on.square", Color(white: 0.23), .white) { onCopy(text) }
+            button("square.on.square", "Copy", Color(white: 0.23), .white) { onCopy(text) }
         }
     }
 
@@ -135,7 +138,8 @@ public struct PillView: View {
     }
 
     private func button(
-        _ name: String, _ bg: Color, _ fg: Color, action: @escaping () -> Void
+        _ name: String, _ label: String, _ bg: Color, _ fg: Color,
+        action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             ZStack {
@@ -144,5 +148,8 @@ public struct PillView: View {
             }
         }
         .buttonStyle(.plain)
+        // Named for what it does. VoiceOver would otherwise read the glyph: "xmark",
+        // "checkmark", "square on square".
+        .accessibilityLabel(label)
     }
 }

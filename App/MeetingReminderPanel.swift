@@ -92,6 +92,8 @@ private final class ReminderModel: ObservableObject {
 
 private struct ReminderCardHost: View {
     @ObservedObject var model: ReminderModel
+    /// Fades in place with Reduce Motion on, rather than rising and growing.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack {
@@ -100,8 +102,8 @@ private struct ReminderCardHost: View {
                 ReminderCard(meeting: meeting, join: model.join, dismiss: model.dismiss)
                     .opacity(model.presented ? 1 : 0)
                     // Grows: it starts short and low, and rises into place.
-                    .scaleEffect(model.presented ? 1 : 0.86, anchor: .bottom)
-                    .offset(y: model.presented ? 0 : 40)
+                    .scaleEffect(model.presented || reduceMotion ? 1 : 0.86, anchor: .bottom)
+                    .offset(y: model.presented || reduceMotion ? 0 : 40)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

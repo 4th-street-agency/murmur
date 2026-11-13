@@ -74,11 +74,10 @@ struct AgentsSettings: View {
             } else {
                 SettingsRow(
                     title: "No agent endpoint yet",
-                    detail: "Murmur can serve your notes to agents over the Model Context "
-                        + "Protocol. Setting that up is a one-time job; see docs/mcp.md in "
-                        + "the project. Put the address in a file called mcp-endpoint "
-                        + "beside the settings, and the token in one called mcp-token, and "
-                        + "this becomes one URL to copy.",
+                    detail: "Murmur can serve your notes to AI agents over MCP. Put the "
+                        + "server's address in a file named mcp-endpoint next to the settings "
+                        + "file, and its token in one named mcp-token. This row then gives "
+                        + "you one URL to copy.",
                     showsDivider: false
                 ) {
                     Button("Open settings file") {

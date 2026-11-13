@@ -124,20 +124,23 @@ struct NoteScreen: View {
                     chip(model.note.style ?? "Style", symbol: "text.alignleft")
                 }
 
+                // A menu, not a button. The whole chip used to be the remove control, so
+                // tapping a tag to look at it deleted it, with nothing to undo. Removing is
+                // now a deliberate second tap on a red item.
                 ForEach(model.note.tags, id: \.self) { tag in
-                    Button {
-                        model.removeTag(tag)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("#\(tag)")
-                            Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                    Menu {
+                        Button("Remove #\(tag)", systemImage: "minus.circle", role: .destructive) {
+                            model.removeTag(tag)
                         }
-                        .font(.footnote)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(Color(.secondarySystemBackground)))
+                    } label: {
+                        Text("#\(tag)")
+                            .font(.footnote)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Color(.secondarySystemBackground)))
                     }
-                    .buttonStyle(.plain)
+                    .accessibilityLabel("Tag \(tag)")
+                    .accessibilityHint("Opens a menu to remove it")
                 }
 
                 TextField("Add tag", text: $newTag)
@@ -154,6 +157,9 @@ struct NoteScreen: View {
                     }
             }
             .padding(.vertical, 2)
+            // Every chip here is a menu, and a menu's label takes the tint. The row is
+            // filing information, not a set of blue calls to action.
+            .tint(.primary)
         }
     }
 
@@ -176,6 +182,7 @@ struct NoteScreen: View {
             Button { model.problem = nil } label: { Image(systemName: "xmark").font(.caption2) }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
+                .accessibilityLabel("Dismiss")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -233,7 +240,9 @@ struct NoteScreen: View {
                 Button {
                     model.generateSummary()
                 } label: {
-                    Label(model.isSummarising ? "Writing\u{2026}" : "Summarise", systemImage: "sparkles")
+                    // Not sparkles: that is every product's AI button, and says nothing about
+                    // what this one makes.
+                    Label(model.isSummarising ? "Writing\u{2026}" : "Summarise", systemImage: "list.bullet.clipboard")
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!model.canSummarise)
@@ -274,6 +283,7 @@ struct NoteScreen: View {
                         .background(Circle().fill(Color(.secondarySystemBackground)))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(model.phase == .paused ? "Resume recording" : "Pause recording")
             }
             Button {
                 model.toggleRecording()
@@ -291,8 +301,8 @@ struct NoteScreen: View {
                             ProgressView().controlSize(.small)
                         } else {
                             Circle()
-                                .fill(model.phase == .paused ? Color.orange
-                                    : model.isRecording ? Color.red : Color.green)
+                                // Red at rest too, as on the Mac: a record control is red.
+                                .fill(model.phase == .paused ? Color.orange : Color.red)
                                 .frame(width: 14, height: 14)
                         }
                     }

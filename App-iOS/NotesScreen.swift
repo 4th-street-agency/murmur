@@ -61,7 +61,7 @@ struct NotesScreen: View {
                     Button {
                         showingSettings = true
                     } label: {
-                        Image(systemName: "gearshape")
+                        Label("Settings", systemImage: "gearshape")
                     }
                     .disabled(editMode.isEditing)
                 }
@@ -286,6 +286,7 @@ private struct SearchField: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, 12)
@@ -326,22 +327,24 @@ private struct NoteRow: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color(.secondarySystemFill)))
             VStack(alignment: .leading, spacing: 3) {
                 Text(note.displayTitle).font(.body.weight(.medium)).lineLimit(1)
-                HStack(spacing: 5) {
-                    Text(note.startedAt, format: .dateTime.month().day().hour().minute())
-                    if showsFolder, let folder = note.folder {
-                        Text("\u{00B7}")
-                        Text(folder)
-                    }
-                    if !note.tags.isEmpty {
-                        Text("\u{00B7}")
-                        Text(note.tags.map { "#\($0)" }.joined(separator: " ")).lineLimit(1)
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                // One run of text rather than three views side by side. As separate views
+                // at large text sizes, the date squeezed into a column two lines tall
+                // beside the tags, with the separator stranded between them. One string
+                // wraps like a sentence and truncates at its end.
+                Text(meta)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
             Spacer()
         }
         .padding(.vertical, 2)
+    }
+
+    private var meta: String {
+        var parts = [note.startedAt.formatted(.dateTime.month().day().hour().minute())]
+        if showsFolder, let folder = note.folder { parts.append(folder) }
+        if !note.tags.isEmpty { parts.append(note.tags.map { "#\($0)" }.joined(separator: " ")) }
+        return parts.joined(separator: " \u{00B7} ")
     }
 }

@@ -38,7 +38,7 @@ struct DictationPane: View {
             PaneHeader(title: "Dictation")
 
             if stats.isEmpty {
-                Text("Nothing dictated yet. Hold Left Control anywhere and speak, and what you say will show up here.")
+                Text("Nothing dictated yet. Hold \(HotkeyKey.default.displayName) anywhere and speak, and what you say will show up here.")
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -61,7 +61,7 @@ struct DictationPane: View {
     }
 
     private var headline: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             Metric(value: stats.totalWords.formatted(), label: "words")
             Metric(value: stats.totalTakes.formatted(), label: "takes")
             Metric(value: stats.averageWordsPerTake.formatted(), label: "words a take")
@@ -76,6 +76,7 @@ struct DictationPane: View {
                     : "over \(stats.timedTakes) timed \(stats.timedTakes == 1 ? "take" : "takes")"
             )
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var activity: some View {
@@ -194,7 +195,10 @@ private struct Metric: View {
                 Text(footnote).font(.system(size: 10)).foregroundStyle(.tertiary)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // Top-aligned and stretched to the row's height. The words-a-minute card carries
+        // a footnote the others do not, and centred in a row of shorter cards its number
+        // sat higher than its neighbours' and the card stood taller than the rest.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(14)
         .background(RoundedRectangle(cornerRadius: Theme.groupRadius).fill(Theme.inset))
     }
@@ -293,6 +297,7 @@ private struct PairRows<Row: Identifiable & Equatable>: View {
                             .buttonStyle(.borderless)
                             .foregroundStyle(.tertiary)
                             .help("Remove")
+                            .accessibilityLabel("Remove")
                         }
                         .textFieldStyle(.plain)
                         .font(.system(size: 14))
@@ -361,12 +366,12 @@ struct SettingsPane: View {
             SettingsGroup(title: "Dictation") {
                 SettingsRow(
                     title: "Dictation",
-                    detail: "Off releases the key back to macOS: Murmur stops watching the keyboard rather than watching it and ignoring you. A take already running is dropped. Also in the menu bar, for turning it off mid-meeting."
+                    detail: "Off hands the key back to macOS and drops any take in progress. Also in the menu bar."
                 ) {
                     Toggle("", isOn: dictationEnabled)
                         .toggleStyle(.switch)
                 }
-                SettingsRow(title: "Shortcut", detail: "Hold Left Control and speak.") {
+                SettingsRow(title: "Shortcut", detail: "Hold \(HotkeyKey.default.displayName) and speak.") {
                     Text(delegateStatus).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 SettingsRow(
@@ -547,6 +552,7 @@ struct SettingsPane: View {
                             Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
                         }
                         .buttonStyle(.borderless).foregroundStyle(.tertiary)
+                        .accessibilityLabel("Remove \(filler)")
                     }
                     .padding(.horizontal, 9).padding(.vertical, 4)
                     .background(Capsule().fill(Theme.card))

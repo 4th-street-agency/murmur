@@ -24,7 +24,9 @@ enum NotePhase: Equatable {
     /// The record button's label.
     var label: String {
         switch self {
-        case .idle: "Start"
+        // "Record", as the phone says. "Start" named no action, and the two apps used
+        // different words for the same button.
+        case .idle: "Record"
         case .recording: "Recording"
         case .transcribing: "Transcribing\u{2026}"
         case .summarising: "Summarising\u{2026}"
@@ -847,6 +849,7 @@ private struct NoteList: View {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
             .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 14)
@@ -871,6 +874,7 @@ private struct NoteList: View {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
             .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 14)
@@ -966,7 +970,11 @@ private struct NoteList: View {
                     .frame(width: 28, height: 24)
             }
             .buttonStyle(.bordered)
+            // A capsule, like the back button inside a note. Two back buttons a click apart
+            // were two different shapes.
+            .buttonBorderShape(.capsule)
             .help("Back to all notes")
+            .accessibilityLabel("Back to all notes")
 
             Image(systemName: settings.document.folder(named: folder).symbol)
                 .font(.system(size: 15))
@@ -987,11 +995,16 @@ private struct NoteList: View {
             Text(emptyMessage)
                 .font(.callout).foregroundStyle(.tertiary)
         } else {
+            // Its own stack rather than children of the page's. The page spaces its blocks
+            // 22 points apart, which put as much air between a day's header and its own
+            // notes as between one day and the next, and on a vault with a note a day made
+            // every note a lone card with a heading over it.
+            VStack(alignment: .leading, spacing: 18) {
             ForEach(grouped, id: \.0) { day, notes in
+                VStack(alignment: .leading, spacing: 7) {
                 Text(day.uppercased())
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .padding(.top, 4)
                 BorderedList {
                     ForEach(Array(notes.enumerated()), id: \.element.startedAt) { index, note in
                         VStack(spacing: 0) {
@@ -1016,6 +1029,8 @@ private struct NoteList: View {
                         }
                     }
                 }
+                }
+            }
             }
         }
     }
@@ -1090,6 +1105,7 @@ private struct SearchField: View {
                 }
                 .buttonStyle(.plain)
                 .help("Clear the search")
+                .accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, 12)
@@ -1157,6 +1173,15 @@ private struct FolderRow: View {
             }
             .padding(.vertical, 2)
             }
+            // Faded at the trailing edge rather than cut. The shelf scrolls, and a tile
+            // sliced through by the page margin read as something broken, not as more.
+            // When everything fits, what fades is the empty end of the row.
+            .mask(
+                HStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 36)
+                })
         }
         .padding(.top, 4)
     }
@@ -1486,6 +1511,7 @@ private struct DeleteBadge: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help("Delete this note. It moves to the vault's trash folder.")
+        .accessibilityLabel("Delete note")
     }
 }
 
@@ -1544,6 +1570,7 @@ private struct NoteDetail: View {
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .help("Back to your notes")
+                .accessibilityLabel("Back to your notes")
 
                 Spacer()
 
@@ -1564,6 +1591,7 @@ private struct NoteDetail: View {
                 // square thing on the row.
                 .buttonBorderShape(.capsule)
                 .help("Copy this note as Markdown")
+                .accessibilityLabel("Copy note as Markdown")
             }
             .padding(.horizontal, 28)
             .padding(.top, 14)
@@ -1706,6 +1734,7 @@ private struct NoteDetail: View {
             .foregroundStyle(.secondary)
             .keyboardShortcut(.delete, modifiers: .command)
             .help("Delete this note. It moves to the vault's trash folder.")
+            .accessibilityLabel("Delete note")
         }
     }
 
@@ -1730,6 +1759,7 @@ private struct NoteDetail: View {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
             .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 14)
@@ -1758,6 +1788,7 @@ private struct NoteDetail: View {
                 Image(systemName: "xmark").font(.system(size: 9))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
             .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12)
@@ -1976,8 +2007,11 @@ private struct RecordPill: View {
                             .scaleEffect(0.6)
                             .frame(width: 11, height: 11)
                     } else {
+                        // Red at rest as well. A record control is red everywhere else on a
+                        // Mac; green read as "connected", and the state is already carried by
+                        // the label, the pulse and the stop shortcut.
                         Circle()
-                            .fill(isRecording ? Color.red : Color.green)
+                            .fill(Color.red)
                             .frame(width: 11, height: 11)
                     }
                 }
@@ -1991,7 +2025,7 @@ private struct RecordPill: View {
                     .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 1))
             )
             // The pill fits its label. It used to hold a width wide enough for
-            // "Transcribing\u{2026}", which left "Start" sitting in a box with an inch of
+            // "Transcribing\u{2026}", which left "Record" sitting in a box with an inch of
             // nothing after it. The width was held to stop the button jumping between
             // phases, so the jump is animated away instead. Applied after the background
             // so the capsule resizes with the label rather than snapping under it.
@@ -2018,6 +2052,7 @@ private struct TagChip: View {
                 Image(systemName: "xmark").font(.system(size: 7, weight: .bold))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Remove tag \(tag)")
             .foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 8)

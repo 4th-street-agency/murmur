@@ -156,6 +156,7 @@ private struct SidebarRow: View {
                 }
                 .buttonStyle(.plain)
                 .help(isExpanded ? "Hide dictionary and snippets" : "Show dictionary and snippets")
+                .accessibilityLabel(isExpanded ? "Hide dictionary and snippets" : "Show dictionary and snippets")
             }
         }
         .padding(.leading, isChild ? 8 : 0)
