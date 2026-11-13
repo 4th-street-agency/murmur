@@ -24,15 +24,20 @@ struct OnboardingSheet: View {
     private let poll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
+        // Drawn in the app's own world: the card, serif titles and the pill buttons every
+        // page uses. It used to be a stock dialog with blue prominent buttons and a link
+        // for Skip, which made the first screen anyone saw the one that looked least like
+        // the app they had just installed.
         VStack(alignment: .leading, spacing: 0) {
             header
-            Divider()
-            ScrollView { content.padding(28) }
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            ScrollView { content.padding(.horizontal, 32).padding(.vertical, 26) }
                 .frame(minHeight: 300)
-            Divider()
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             footer
         }
-        .frame(width: 620, height: 520)
+        .frame(width: 640, height: 580)
+        .background(Theme.card)
         .onReceive(poll) { _ in
             accessibilityGranted = EventTapHotkeySource.hasAccessibilityPermission
             micGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -44,10 +49,16 @@ struct OnboardingSheet: View {
             Image(systemName: "waveform").font(.system(size: 16, weight: .semibold))
             Text("Set up Murmur").font(.system(size: 16, weight: .semibold))
             Spacer()
-            Text("Step \(step + 1) of \(Self.stepCount)")
-                .font(.caption).foregroundStyle(.secondary)
+            // Counted over the steps that ask something of you. The last screen is a summary,
+            // and "7 of 7" on it promised a seventh thing to do.
+            if step < Self.stepCount - 1 {
+                Text("\(step + 1) of \(Self.stepCount - 1)")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
         }
-        .padding(16)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
     }
 
     @ViewBuilder private var content: some View {
@@ -63,6 +74,13 @@ struct OnboardingSheet: View {
     }
 
     private var welcome: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            SetupDemo()
+            welcomeText
+        }
+    }
+
+    private var welcomeText: some View {
         Step(
             title: "Everything stays on this Mac",
             detail: """
@@ -88,7 +106,7 @@ struct OnboardingSheet: View {
                         Task { @MainActor in micGranted = granted }
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(SecondaryPill())
             }
         }
     }
@@ -106,7 +124,7 @@ struct OnboardingSheet: View {
                 Button("Open Accessibility settings") {
                     EventTapHotkeySource.requestAccessibilityPermission()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(SecondaryPill())
                 Text("This screen updates on its own once you have granted it.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -131,13 +149,14 @@ struct OnboardingSheet: View {
                 panel.prompt = "Use this folder"
                 if panel.runModal() == .OK, let url = panel.url { settings.vaultRoot = url }
             }
+            .buttonStyle(SecondaryPill())
         }
     }
 
     private var tryIt: some View {
         Step(
             title: "Try it",
-            detail: "Click in the box, hold Left Control, and say something. Let go and the words appear.",
+            detail: "Click in the box, hold \(HotkeyKey.default.displayName), and say something. Let go and the words appear.",
             state: dictatedSample.isEmpty ? .optional : .done
         ) {
             TextField("Your words will land here", text: $dictatedSample, axis: .vertical)
@@ -165,12 +184,13 @@ struct OnboardingSheet: View {
                 Button("Connect calendar") {
                     Task { calendarGranted = await MeetingStore().requestAccess() == .granted }
                 }
+                .buttonStyle(SecondaryPill())
             }
         }
     }
 
     private var done: some View {
-        Step(title: "Ready", detail: "Hold Left Control anywhere to dictate. Everything here can be changed in Settings.") {
+        Step(title: "Ready", detail: "Hold \(HotkeyKey.default.displayName) anywhere to dictate. Everything here can be changed in Settings.") {
             VStack(alignment: .leading, spacing: 6) {
                 summaryRow("Microphone", micGranted)
                 summaryRow("Accessibility", accessibilityGranted)
@@ -190,21 +210,30 @@ struct OnboardingSheet: View {
     }
 
     private var footer: some View {
-        HStack {
+        HStack(spacing: 10) {
             if step > 0 {
                 Button("Back") { step -= 1 }
+                    .buttonStyle(SecondaryPill())
             }
             Spacer()
             // Never trapped: setup can be left at any point and finished from Settings.
-            Button("Skip setup") { complete() }
-                .buttonStyle(.link)
+            // Quiet text rather than a blue link, which pulled the eye from Continue.
+            if step < Self.stepCount - 1 {
+                Button("Skip setup") { complete() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 6)
+            }
             Button(step >= Self.stepCount - 1 ? "Start using Murmur" : "Continue") {
                 if step >= Self.stepCount - 1 { complete() } else { step += 1 }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(PrimaryPill())
+            .keyboardShortcut(.defaultAction)
             .disabled(step == 1 && !micGranted)
         }
-        .padding(16)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
     }
 
     private static let stepCount = 7
@@ -226,8 +255,8 @@ private struct Step<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Text(title).font(.system(size: 22, weight: .semibold))
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).font(.system(size: 26, weight: .regular, design: .serif))
                 if let state {
                     switch state {
                     case .done:
