@@ -8,10 +8,24 @@ struct MainWindow: View {
     @ObservedObject var delegate: AppDelegate
     // Notes are what the app is opened to do; settings and statistics are things you
     // go and look at.
-    @State private var selection: Pane = .notetaker
-    @StateObject private var notetaker = NotetakerModel()
+    @State private var selection: Pane
+    @StateObject private var notetaker: NotetakerModel
     @StateObject private var meetings = MeetingsModel()
     @State private var showingSetup = false
+
+    /// The pane and model are parameters only so the snapshot renderer can draw any page
+    /// with a note already open. The app passes neither.
+    init(
+        settings: AppSettings,
+        delegate: AppDelegate,
+        selection: Pane = .notetaker,
+        notetaker: NotetakerModel? = nil
+    ) {
+        self.settings = settings
+        self.delegate = delegate
+        _selection = State(initialValue: selection)
+        _notetaker = StateObject(wrappedValue: notetaker ?? NotetakerModel())
+    }
 
     var body: some View {
         NavigationSplitView {

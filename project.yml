@@ -65,6 +65,55 @@ targets:
         CODE_SIGN_IDENTITY: "Murmur Dev"
         ASSETCATALOG_COMPILER_APPICON_NAME: murmur
 
+  # Draws the Mac app's screens offscreen, to PNG, for design review. Never shipped.
+  #
+  # Its own executable and bundle identifier, so it can run beside the real Murmur
+  # without fighting it over the vault, the dictation key or the menu bar. It compiles
+  # every view in App/ and supplies its own `main`; see Snapshots/main.swift and
+  # scripts/snapshots.sh, which points it at a throwaway home folder.
+  MurmurSnapshots:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+          - Murmur.entitlements
+      - Shared
+      - Snapshots
+    info:
+      path: Snapshots/Info.plist
+      properties:
+        LSUIElement: true
+        LSMinimumSystemVersion: "26.0"
+    dependencies:
+      - package: MurmurKit
+        product: MarkdownKit
+      - package: MurmurKit
+        product: Dictation
+      - package: MurmurKit
+        product: MediaControl
+      - package: MurmurKit
+        product: Refinery
+      - package: MurmurKit
+        product: SettingsKit
+      - package: MurmurKit
+        product: CalendarKit
+      - package: MurmurKit
+        product: Intelligence
+      - package: MurmurKit
+        product: MurmurMCP
+      - package: MurmurKit
+        product: MurmurUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.isaacwinters.murmur.snapshots
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: NO
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_IDENTITY: "-"
+        OTHER_SWIFT_FLAGS: "$(inherited) -DSNAPSHOTS"
+
   # The phone. One feature, the notetaker, on the same packages as the Mac.
   MurmurPhone:
     type: application

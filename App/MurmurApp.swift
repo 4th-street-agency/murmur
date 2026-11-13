@@ -15,7 +15,11 @@ import UserNotifications
 import TextInjection
 import Vault
 
+// The snapshot renderer compiles every view in this folder into its own executable, so it
+// can draw the app's screens offscreen without launching Murmur. It has its own `main`.
+#if !SNAPSHOTS
 @main
+#endif
 struct MurmurApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var settings = AppSettings()
