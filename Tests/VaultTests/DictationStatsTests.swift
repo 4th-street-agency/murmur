@@ -106,6 +106,26 @@ struct DictationStatsTests {
         #expect(!stats.topWords.contains { $0.name == "today" && $0.count > 1 })
     }
 
+    /// Contractions are written with their apostrophe, and the ignore list holds them
+    /// without one. "Let's" ranked among the things the user talks about because "let's"
+    /// is not "lets", and a typographic apostrophe split "let’s" into "let" and "s".
+    @Test func itIgnoresCommonContractionsHoweverTheApostropheIsWritten() throws {
+        let contractions = """
+            # Dictation
+
+            ## 10:00 · Slack
+            Let's ship it. That's what I'm saying, don't worry. Let’s ship. That’s fine.
+
+            """
+        let stats = DictationStatsReader.stats(root: try vault(with: contractions))
+        let names = Set(stats.topWords.map(\.name))
+        for leaked in ["let's", "let’s", "lets", "let", "that's", "that’s", "i'm", "don't"] {
+            #expect(!names.contains(leaked), "\(leaked) is not something anyone talks about")
+        }
+        #expect(names.contains("ship"))
+        #expect(stats.topWords.first { $0.name == "ship" }?.count == 2)
+    }
+
     /// Ordering has to be stable, or the page reshuffles every time it is opened.
     @Test func equalCountsAlwaysComeBackInTheSameOrder() throws {
         let root = try vault(with: log)

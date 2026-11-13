@@ -53,6 +53,10 @@ public struct DictationStats: Sendable, Equatable {
 }
 
 public enum DictationStatsReader {
+    /// The straight apostrophe speech-to-text writes, and the typographic one a tidied
+    /// take can come back with.
+    static let apostrophes: Set<Character> = ["'", "\u{2019}"]
+
     /// Reads every dictation log under `root` and summarises it.
     public static func stats(root: URL, days: Int = 30, now: Date = Date()) -> DictationStats {
         let folder = root.appendingPathComponent("dictation", isDirectory: true)
@@ -78,7 +82,7 @@ public enum DictationStatsReader {
                 // it would inflate the totals with text the user never said.
                 guard !entry.text.hasPrefix(DictationTake.redactionPlaceholder) else { continue }
 
-                let words = entry.text.split { !$0.isLetter && !$0.isNumber && $0 != "'" }
+                let words = entry.text.split { !$0.isLetter && !$0.isNumber && !Self.apostrophes.contains($0) }
                     .map(String.init)
                 guard !words.isEmpty else { continue }
 
@@ -95,9 +99,15 @@ public enum DictationStatsReader {
                 }
 
                 for word in words {
-                    let normalised = word.lowercased()
+                    // One apostrophe for counting, whichever the text was written with, so
+                    // "let's" and "let’s" are one word.
+                    let normalised = String(word.lowercased().map { Self.apostrophes.contains($0) ? "'" : $0 })
                         .trimmingCharacters(in: CharacterSet(charactersIn: "'"))
-                    guard normalised.count > 2, !DictationStats.ignored.contains(normalised)
+                    // Looked up without it. The ignore list spells contractions bare, and
+                    // dictation writes them properly, so "let's" was never matched against
+                    // "lets" and every contraction ranked as a topic.
+                    let bare = normalised.replacingOccurrences(of: "'", with: "")
+                    guard normalised.count > 2, !DictationStats.ignored.contains(bare)
                     else { continue }
                     wordCounts[normalised, default: 0] += 1
                 }
