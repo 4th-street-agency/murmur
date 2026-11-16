@@ -46,6 +46,24 @@ public enum MarkdownSyntax {
         /// and the words.
         public let marker: String
         public let isDone: Bool
+        /// How far the marker is indented, in UTF-16 units, so a nested to-do's box lands
+        /// on its marker rather than at the start of the line.
+        public let indent: Int
+
+        public init(marker: String, isDone: Bool, indent: Int = 0) {
+            self.marker = marker
+            self.isDone = isDone
+            self.indent = indent
+        }
+    }
+
+    /// The spaces and tabs a line opens with, as a UTF-16 length.
+    ///
+    /// A nested list item is indented under its parent, and every list rule reads past
+    /// this first. Reading only lines that began with the marker left nested bullets in
+    /// full ink and nested to-dos as raw brackets.
+    static func indentLength(of line: String) -> Int {
+        (String(line.prefix { $0 == " " || $0 == "\t" }) as NSString).length
     }
 
     /// Reads a to-do out of a line, or nil when it is an ordinary bullet.
@@ -54,6 +72,8 @@ public enum MarkdownSyntax {
     /// like `- [see notes]` is a bullet that happens to open with a bracket, and treating
     /// it as a checkbox would hide the words inside it.
     public static func todo(of line: String) -> Todo? {
+        let indent = indentLength(of: line)
+        let line = (line as NSString).substring(from: indent)
         guard let bullet = ["- ", "* "].first(where: { line.hasPrefix($0) }) else { return nil }
         let rest = line.dropFirst(bullet.count)
         guard rest.count >= 3, rest.first == "[", rest.dropFirst(2).first == "]" else { return nil }
@@ -62,8 +82,8 @@ public enum MarkdownSyntax {
         // would quietly disagree with one of them about what is on screen.
         let marker = String(line.prefix(bullet.count + 3))
         switch rest.dropFirst().first {
-        case " ": return Todo(marker: marker, isDone: false)
-        case "x", "X": return Todo(marker: marker, isDone: true)
+        case " ": return Todo(marker: marker, isDone: false, indent: indent)
+        case "x", "X": return Todo(marker: marker, isDone: true, indent: indent)
         default: return nil
         }
     }
@@ -80,7 +100,8 @@ public enum MarkdownSyntax {
     }
 
     public static func isBullet(_ line: String) -> Bool {
-        line.hasPrefix("- ") || line.hasPrefix("* ")
+        let rest = (line as NSString).substring(from: indentLength(of: line))
+        return rest.hasPrefix("- ") || rest.hasPrefix("* ")
     }
 
     /// Whether a `/` just typed should open the block menu.

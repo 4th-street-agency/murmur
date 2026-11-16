@@ -118,7 +118,8 @@ public enum MarkdownStyler {
             found.append(.rule(line))
         } else if let todo = MarkdownSyntax.todo(of: content) {
             found.append(.checkbox(
-                NSRange(location: line.location, length: (todo.marker as NSString).length),
+                NSRange(location: line.location + todo.indent,
+                        length: (todo.marker as NSString).length),
                 isDone: todo.isDone))
         }
     }
@@ -185,7 +186,7 @@ public enum MarkdownStyler {
             ], range: visible)
             for hidden in link.hidden {
                 storage.addAttributes([
-                    .font: PlatformFont.systemFont(ofSize: Self.collapsed),
+                    .font: Self.collapsedFont,
                     .foregroundColor: PlatformColor.clear,
                 ], range: NSRange(
                     location: range.location + hidden.location, length: hidden.length))
@@ -222,6 +223,36 @@ public enum MarkdownStyler {
     /// address: a hidden `https://…` would sit in the line as a gap the length of itself.
     static let collapsed: CGFloat = 0.01
 
+    /// The font hidden characters are set in, made once.
+    ///
+    /// Asked for afresh on every match it occasionally came back nil when many notes were
+    /// styled on different threads at once, which AppKit reports by aborting. That showed up
+    /// in the test run, 1 in about 6, once hiding bold's asterisks multiplied the requests.
+    /// A `static let` is created exactly once, safely, before anyone can read it.
+    /// Unchecked because fonts are immutable once made, which is what makes sharing one safe.
+    nonisolated(unsafe) static let collapsedFont = shared("system collapsed") { PlatformFont.systemFont(ofSize: collapsed) }
+
+    nonisolated(unsafe) private static var fonts: [String: PlatformFont] = [:]
+    private static let fontsLock = NSLock()
+
+    /// Every font the styler uses, made once under a lock and then shared.
+    ///
+    /// AppKit is unreliable at making fonts on several threads at the same moment. Seen in
+    /// the test run, where notes are styled in parallel: `monospacedSystemFont` sometimes
+    /// returned nil, which aborts the process when it lands in an attribute dictionary, and
+    /// with that fixed alone, a bold font sometimes came back without its weight. The editor
+    /// styles on the main thread, so this guards tests and any later background styling
+    /// rather than a fault anyone has seen in the app. It also stops a new font being asked
+    /// for on every line of every keystroke.
+    static func shared(_ key: String, _ make: () -> PlatformFont) -> PlatformFont {
+        fontsLock.lock()
+        defer { fontsLock.unlock() }
+        if let font = fonts[key] { return font }
+        let font = make()
+        fonts[key] = font
+        return font
+    }
+
     private static func block(
         line: String, at range: NSRange, in storage: NSTextStorage, baseFont: PlatformFont
     ) {
@@ -235,11 +266,12 @@ public enum MarkdownStyler {
         }
         if let todo = MarkdownSyntax.todo(of: line) {
             let markerLength = (todo.marker as NSString).length
+            let markerEnd = todo.indent + markerLength
             storage.addAttributes(
                 [.foregroundColor: PlatformColor.clear],
-                range: NSRange(location: range.location, length: markerLength))
+                range: NSRange(location: range.location + todo.indent, length: markerLength))
             let body = NSRange(
-                location: range.location + markerLength, length: range.length - markerLength)
+                location: range.location + markerEnd, length: range.length - markerEnd)
             if todo.isDone, body.length > 0 {
                 storage.addAttributes([
                     .strikethroughStyle: NSUnderlineStyle.single.rawValue,
@@ -251,13 +283,17 @@ public enum MarkdownStyler {
         if let heading = MarkdownSyntax.heading(of: line) {
             let markerLength = (heading.marker as NSString).length
             storage.addAttributes(
-                [.font: PlatformFont.systemFont(ofSize: heading.size, weight: heading.weight)],
+                [.font: Self.shared("system \(heading.size) \(heading.weight.rawValue)") {
+                    PlatformFont.systemFont(ofSize: heading.size, weight: heading.weight)
+                }],
                 range: range)
             // The marker stays in the text but steps out of the way, so the line reads as
             // a heading while remaining Markdown another editor can change.
             storage.addAttributes(
                 [.foregroundColor: PlatformInk.tertiary,
-                 .font: PlatformFont.systemFont(ofSize: heading.size * 0.7, weight: .regular)],
+                 .font: Self.shared("system \(heading.size * 0.7) regular") {
+                     PlatformFont.systemFont(ofSize: heading.size * 0.7, weight: .regular)
+                 }],
                 range: NSRange(location: range.location, length: markerLength))
             return
         }
@@ -266,9 +302,10 @@ public enum MarkdownStyler {
             return
         }
         if MarkdownSyntax.isBullet(line) {
+            // Past the indent, so a nested item's dash is dimmed and its indent is not.
             storage.addAttributes(
                 [.foregroundColor: PlatformInk.tertiary],
-                range: NSRange(location: range.location, length: 2))
+                range: NSRange(location: range.location + MarkdownSyntax.indentLength(of: line), length: 2))
         }
         inline(in: line, at: range, storage: storage, baseFont: baseFont)
     }
@@ -297,11 +334,13 @@ public enum MarkdownStyler {
             ("(?<!_)_(?!_)(.+?)(?<!_)_(?!_)",
              [.font: Self.emphasised(baseFont, bold: false, italic: true)], 0),
             ("(?<!\\*)\\*\\*(?!\\*)(.+?)(?<!\\*)\\*\\*(?!\\*)",
-             [.font: PlatformFont.boldSystemFont(ofSize: size)], 2),
+             [.font: Self.shared("bold \(size)") { PlatformFont.boldSystemFont(ofSize: size) }], 2),
             // Last, so a code span shows exactly what was typed. Its font and colour land
             // over any bold rule that matched inside it, asterisks included.
             ("`(.+?)`", [
-                .font: PlatformFont.monospacedSystemFont(ofSize: baseFont.pointSize - 1, weight: .regular),
+                .font: Self.shared("mono \(baseFont.pointSize - 1)") {
+                    PlatformFont.monospacedSystemFont(ofSize: baseFont.pointSize - 1, weight: .regular)
+                },
                 .foregroundColor: PlatformInk.code,
             ], 0),
         ]
@@ -320,7 +359,7 @@ public enum MarkdownStyler {
                     NSRange(location: NSMaxRange(whole) - rule.hides, length: rule.hides),
                 ] {
                     storage.addAttributes([
-                        .font: PlatformFont.systemFont(ofSize: Self.collapsed),
+                        .font: Self.collapsedFont,
                         .foregroundColor: PlatformColor.clear,
                     ], range: marker)
                 }
@@ -336,6 +375,12 @@ extension MarkdownStyler {
     /// no italic face under its own name, so `NSFont(name:)` returns nil and the emphasis
     /// silently does not happen.
     static func emphasised(_ font: PlatformFont, bold: Bool, italic: Bool) -> PlatformFont {
+        shared("emphasised \(font.fontName) \(font.pointSize) \(bold) \(italic)") {
+            makeEmphasised(font, bold: bold, italic: italic)
+        }
+    }
+
+    private static func makeEmphasised(_ font: PlatformFont, bold: Bool, italic: Bool) -> PlatformFont {
         #if canImport(AppKit)
         var traits: NSFontDescriptor.SymbolicTraits = []
         if bold { traits.insert(.bold) }
@@ -493,7 +538,7 @@ public enum MarkdownEditing {
 
         // The character between the brackets: past the bullet and its space, past the
         // opening bracket.
-        let box = lineWithBreak.location + (todo.marker as NSString).length - 2
+        let box = lineWithBreak.location + todo.indent + (todo.marker as NSString).length - 2
         return MarkdownEdit(
             range: NSRange(location: box, length: 1),
             replacement: todo.isDone ? " " : "x",

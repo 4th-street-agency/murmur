@@ -58,6 +58,8 @@ let notes: [Note] = [
             ## Decisions
             - Lead with the annual plan
             - Drop the comparison table below the fold
+              - LED video walls in the lobby
+              - [ ] Price the second screen
 
             ## Follow ups
             - **How involved do they want to be in the content?**
