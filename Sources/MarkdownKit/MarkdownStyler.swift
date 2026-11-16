@@ -285,25 +285,45 @@ public enum MarkdownStyler {
         // Order matters and the patterns have to exclude each other. Three asterisks is
         // both, two is bold, one is italic; matching italic first would take the inner
         // asterisk of a bold pair and leave the text looking like a typo.
-        let rules: [(pattern: String, attributes: [NSAttributedString.Key: Any])] = [
-            ("\\*\\*\\*(.+?)\\*\\*\\*", [.font: Self.emphasised(baseFont, bold: true, italic: true)]),
+        //
+        // `hides` is how many marker characters each side are shrunk to nothing. Bold's
+        // are: a `**` pair is two bold characters each side of the phrase meant to stand
+        // out, and dimming them, the way a heading's `##` is dimmed, still left them
+        // reading as noise. Italic and code keep theirs; only bold was asked for.
+        let rules: [(pattern: String, attributes: [NSAttributedString.Key: Any], hides: Int)] = [
+            ("\\*\\*\\*(.+?)\\*\\*\\*", [.font: Self.emphasised(baseFont, bold: true, italic: true)], 3),
             ("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)",
-             [.font: Self.emphasised(baseFont, bold: false, italic: true)]),
+             [.font: Self.emphasised(baseFont, bold: false, italic: true)], 0),
             ("(?<!_)_(?!_)(.+?)(?<!_)_(?!_)",
-             [.font: Self.emphasised(baseFont, bold: false, italic: true)]),
+             [.font: Self.emphasised(baseFont, bold: false, italic: true)], 0),
             ("(?<!\\*)\\*\\*(?!\\*)(.+?)(?<!\\*)\\*\\*(?!\\*)",
-             [.font: PlatformFont.boldSystemFont(ofSize: size)]),
+             [.font: PlatformFont.boldSystemFont(ofSize: size)], 2),
+            // Last, so a code span shows exactly what was typed. Its font and colour land
+            // over any bold rule that matched inside it, asterisks included.
             ("`(.+?)`", [
                 .font: PlatformFont.monospacedSystemFont(ofSize: baseFont.pointSize - 1, weight: .regular),
                 .foregroundColor: PlatformInk.code,
-            ]),
+            ], 0),
         ]
         for rule in rules {
             guard let regex = try? NSRegularExpression(pattern: rule.pattern) else { continue }
             let lineRange = NSRange(location: 0, length: (line as NSString).length)
             for match in regex.matches(in: line, range: lineRange) {
-                storage.addAttributes(rule.attributes, range: NSRange(
-                    location: range.location + match.range.location, length: match.range.length))
+                let whole = NSRange(
+                    location: range.location + match.range.location, length: match.range.length)
+                storage.addAttributes(rule.attributes, range: whole)
+                guard rule.hides > 0 else { continue }
+                // Shrunk rather than deleted, exactly as a link's address is, so the file
+                // stays Markdown and every character keeps its place in it.
+                for marker in [
+                    NSRange(location: whole.location, length: rule.hides),
+                    NSRange(location: NSMaxRange(whole) - rule.hides, length: rule.hides),
+                ] {
+                    storage.addAttributes([
+                        .font: PlatformFont.systemFont(ofSize: Self.collapsed),
+                        .foregroundColor: PlatformColor.clear,
+                    ], range: marker)
+                }
             }
         }
     }

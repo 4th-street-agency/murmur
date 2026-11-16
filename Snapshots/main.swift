@@ -60,6 +60,7 @@ let notes: [Note] = [
             - Drop the comparison table below the fold
 
             ## Follow ups
+            - **How involved do they want to be in the content?**
             - [ ] Jordan to send revised copy by Friday
             - [x] Share the heatmap from last week
             """,
