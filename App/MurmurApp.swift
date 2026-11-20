@@ -408,6 +408,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject,
             // "take.saved" in the log saying it had worked.
             writer: VaultWriter(root: stored.vaultRoot ?? DictationSettings.defaultVaultRoot),
             pill: PillPanel(),
+            // Read from the file on each take rather than from `stored`, the launch
+            // snapshot, because the switch lives in the Settings window, which writes the
+            // file and nothing else. A few hundred bytes, once a sentence.
+            clipboard: SystemClipboard(isEnabled: {
+                SettingsStore().load().copiesDictationToClipboard
+            }),
             refinery: refinery,
             // Off unless asked for. It costs a second, and dictation's promise is speed.
             tidier: stored.cleansDictationWithModel == true ? FoundationModelsTidier() : nil,

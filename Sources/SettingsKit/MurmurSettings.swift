@@ -11,6 +11,13 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
     /// does with it and Murmur is not sitting in the event stream for a feature nobody
     /// asked it to run.
     public var dictationEnabled: Bool
+    /// Put every take on the clipboard as well as typing it.
+    ///
+    /// On by default. Typing works by posting key presses, and with no field focused they
+    /// land nowhere while looking like success, so without this the words were lost. The
+    /// cost is that a dictation replaces whatever was on the clipboard, which is why it is
+    /// a switch.
+    public var copiesDictationToClipboard: Bool
     public var inputDevice: InputDeviceSetting
     public var refinery: RefinerySettings
     /// Where takes and notes are written. Nil means the default folder, so a user who has
@@ -67,6 +74,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
     public init(
         pausesMediaDuringDictation: Bool = true,
         dictationEnabled: Bool = true,
+        copiesDictationToClipboard: Bool = true,
         inputDevice: InputDeviceSetting = .systemDefault,
         refinery: RefinerySettings = RefinerySettings(),
         vaultRoot: URL? = nil,
@@ -86,6 +94,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
     ) {
         self.pausesMediaDuringDictation = pausesMediaDuringDictation
         self.dictationEnabled = dictationEnabled
+        self.copiesDictationToClipboard = copiesDictationToClipboard
         self.inputDevice = inputDevice
         self.refinery = refinery
         self.vaultRoot = vaultRoot
@@ -117,6 +126,7 @@ public struct MurmurSettings: Codable, Sendable, Equatable {
         self.init(
             pausesMediaDuringDictation: try container.decodeIfPresent(Bool.self, forKey: .pausesMediaDuringDictation) ?? defaults.pausesMediaDuringDictation,
             dictationEnabled: try container.decodeIfPresent(Bool.self, forKey: .dictationEnabled) ?? defaults.dictationEnabled,
+            copiesDictationToClipboard: try container.decodeIfPresent(Bool.self, forKey: .copiesDictationToClipboard) ?? defaults.copiesDictationToClipboard,
             inputDevice: try container.decodeIfPresent(InputDeviceSetting.self, forKey: .inputDevice) ?? defaults.inputDevice,
             refinery: try container.decodeIfPresent(RefinerySettings.self, forKey: .refinery) ?? defaults.refinery,
             vaultRoot: try container.decodeIfPresent(URL.self, forKey: .vaultRoot) ?? defaults.vaultRoot,

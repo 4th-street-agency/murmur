@@ -375,6 +375,14 @@ struct SettingsPane: View {
                     Text(delegateStatus).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 SettingsRow(
+                    title: "Copy to clipboard",
+                    detail: "Every take is also copied, so if nothing was selected to type into, paste it where it belongs."
+                ) {
+                    Toggle("", isOn: $settings.document.copiesDictationToClipboard)
+                        .toggleStyle(.switch)
+                        .disabled(!dictationEnabled.wrappedValue)
+                }
+                SettingsRow(
                     title: "Pause media while dictating",
                     detail: "Whatever is playing stops while you speak, and comes back after.",
                     showsDivider: false

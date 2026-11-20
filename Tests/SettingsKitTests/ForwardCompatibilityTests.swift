@@ -47,3 +47,19 @@ import Testing
     let data = try! JSONEncoder().encode(settings)
     #expect(try! JSONDecoder().decode(MurmurSettings.self, from: data) == settings)
 }
+
+@Test func aFileFromBeforeTheClipboardSwitchCopiesTakes() throws {
+    // On for everyone upgrading, because losing words to an unfocused window is the
+    // failure it exists for, and that happens before anyone thinks to look for a switch.
+    let settings = try JSONDecoder().decode(
+        MurmurSettings.self, from: Data(#"{ "dictationEnabled": true }"#.utf8))
+    #expect(settings.copiesDictationToClipboard)
+}
+
+@Test func theClipboardSwitchSurvivesASaveAndLoad() throws {
+    var settings = MurmurSettings()
+    settings.copiesDictationToClipboard = false
+    let decoded = try JSONDecoder().decode(
+        MurmurSettings.self, from: JSONEncoder().encode(settings))
+    #expect(decoded.copiesDictationToClipboard == false)
+}

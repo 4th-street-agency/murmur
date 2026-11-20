@@ -30,6 +30,8 @@ public final class DictationController {
     private let injector: TextInjector
     private let writer: DictationLogging
     private let pill: (any PillPresenting)?
+    /// Where every take is also put, so it can be pasted when typing it went nowhere.
+    private let clipboard: (any Clipboarding)?
     private let refinery: Refinery?
     /// Optional model pass over the refined text. Nil leaves dictation deterministic.
     private let tidier: TextTidying?
@@ -58,6 +60,7 @@ public final class DictationController {
         injector: TextInjector,
         writer: DictationLogging,
         pill: (any PillPresenting)?,
+        clipboard: (any Clipboarding)? = nil,
         refinery: Refinery? = nil,
         tidier: TextTidying? = nil,
         mediaPauser: (any MediaPausing)? = nil,
@@ -71,6 +74,7 @@ public final class DictationController {
         self.injector = injector
         self.writer = writer
         self.pill = pill
+        self.clipboard = clipboard
         self.refinery = refinery
         self.tidier = tidier
         self.mediaPauser = mediaPauser
@@ -278,6 +282,15 @@ public final class DictationController {
                 confidence: transcription.confidence,
                 duration: Date().timeIntervalSince(startedAt)
             )
+        }
+
+        // On the clipboard as well as typed, because typing cannot tell when it went
+        // nowhere: with no field focused the key presses are posted, nothing receives them,
+        // and the take looks delivered. Never for a password field, though. Clipboard
+        // managers keep a history, so that would be a copy of a password written to disk;
+        // the pill still offers those words behind a deliberate click.
+        if !isSecurityRefusal {
+            clipboard?.put(text)
         }
 
         var failureMessage: String?
