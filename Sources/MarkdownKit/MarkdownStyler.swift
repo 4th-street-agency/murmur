@@ -225,10 +225,6 @@ public enum MarkdownStyler {
 
     /// The font hidden characters are set in, made once.
     ///
-    /// Asked for afresh on every match it occasionally came back nil when many notes were
-    /// styled on different threads at once, which AppKit reports by aborting. That showed up
-    /// in the test run, 1 in about 6, once hiding bold's asterisks multiplied the requests.
-    /// A `static let` is created exactly once, safely, before anyone can read it.
     /// Unchecked because fonts are immutable once made, which is what makes sharing one safe.
     nonisolated(unsafe) static let collapsedFont = shared("system collapsed") { PlatformFont.systemFont(ofSize: collapsed) }
 
