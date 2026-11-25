@@ -88,6 +88,8 @@ public final class SystemMediaPauser: MediaPausing {
     /// Who the key may be pressed for. See `directableByDefault`.
     private let directable: Set<String>
     private let resumeDelay: Duration
+    /// How time passes. A seam so a test can ask how long was waited for without timing it.
+    private let wait: @Sendable (Duration) async -> Void
 
     /// Whether a pause toggle has been sent that still owes a resume toggle.
     private var owesResume = false
@@ -130,6 +132,7 @@ public final class SystemMediaPauser: MediaPausing {
         resumeDelay: Duration = .milliseconds(1500),
         players: (any PlayerStateReporting)? = DistributedPlayerStateObserver(),
         directable: Set<String> = SystemMediaPauser.directableByDefault,
+        wait: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         isEnabled: @escaping @MainActor () -> Bool
     ) {
         self.sensor = sensor
@@ -137,6 +140,7 @@ public final class SystemMediaPauser: MediaPausing {
         self.resumeDelay = resumeDelay
         self.players = players
         self.directable = directable
+        self.wait = wait
         self.isEnabled = isEnabled
     }
 
@@ -273,7 +277,7 @@ public final class SystemMediaPauser: MediaPausing {
             }
 
             guard ContinuousClock.now < deadline else { break }
-            try? await Task.sleep(for: Self.confirmInterval)
+            await wait(Self.confirmInterval)
             guard !Task.isCancelled else { return }
         }
         Log.event("media.pause.noEffect", [
@@ -315,8 +319,8 @@ public final class SystemMediaPauser: MediaPausing {
         // The delay is a Bluetooth profile-switch allowance, not a general settling time.
         // A take that never opened a Bluetooth input has nothing to wait for.
         let delay = routeNeedsRecovery ? resumeDelay : .zero
-        resumeTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
+        resumeTask = Task { [weak self, wait] in
+            await wait(delay)
             guard !Task.isCancelled else { return }
             // Waits for the pause to be confirmed. The debt is only real once Murmur's own
             // toggle has been seen to work, and a take shorter than the watch window would

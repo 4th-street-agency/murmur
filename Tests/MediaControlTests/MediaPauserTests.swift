@@ -53,6 +53,14 @@ private final class Box<T>: @unchecked Sendable {
     init(_ value: T) { self.value = value }
 }
 
+/// Records the waits the pauser asks for instead of sitting through them.
+private final class SpyWaits: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _asked: [Duration] = []
+    var asked: [Duration] { lock.withLock { _asked } }
+    func wait(_ duration: Duration) async { lock.withLock { _asked.append(duration) } }
+}
+
 @MainActor
 struct MediaPauserTests {
     /// Built with no resume delay: the delay's own behaviour is tested separately, and
@@ -209,18 +217,27 @@ struct MediaPauserTests {
     /// The 1.5s delay exists only to let a Bluetooth headset leave the hands-free profile.
     /// A take recorded on a built-in or wired microphone never caused that switch, so making
     /// the user wait for it is pure latency.
+    ///
+    /// Asserts on the waits asked for, not on elapsed time. An earlier version required the
+    /// key within 200ms, which is a claim about how busy the machine is: anything holding
+    /// the main thread that long failed it while the pauser did exactly the right thing.
+    /// Every wait goes through the spy, so this also fails if the resume is held behind the
+    /// pause's confirmation after that has already been seen.
     @Test func itResumesImmediatelyWhenNoBluetoothRouteWasUsed() async {
-        let delay = Duration.milliseconds(400)
-        let (pauser, keys) = pauser(playing: ["com.apple.Music"], delay: delay)
+        let waits = SpyWaits()
+        let keys = SpyKeys()
+        let sensor = TogglingSensor(["com.apple.Music"])
+        keys.reaches = { sensor.toggled() }
+        let pauser = SystemMediaPauser(
+            sensor: sensor, keys: keys, resumeDelay: .seconds(30), players: nil,
+            wait: { await waits.wait($0) }, isEnabled: { true }
+        )
         pauser.pauseForCapture()
-
-        let askedAt = ContinuousClock.now
         pauser.resumeAfterCapture(routeNeedsRecovery: false)
         await pauser.awaitPendingResume()
 
         #expect(keys.count == 2)
-        let waited = askedAt.duration(to: try! #require(keys.lastSentAt))
-        #expect(waited < delay / 2, "resume waited \(waited) for a route that never switched")
+        #expect(waits.asked == [.zero], "a route that never switched has nothing to wait for")
     }
 
     @Test func itStillWaitsWhenABluetoothRouteWasUsed() async {
